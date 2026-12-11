@@ -16,7 +16,7 @@ python release.py 5.1 "修复：…"   # 还没攒条目时，直接用这句话
 ## 5.0.3 — 2026-12-11
 
 - 构建：依赖版本全部钉死（PySide6 6.12.1、PyInstaller 6.22.3 等 21 项），CI 与开发机不再各解析一套，出包可复现
-- 构建：打包时剔除构建机 PATH 上的外部 DLL——本机 JDK 的 `api-ms-win-*` stub、CI 上 Git 与 MSYS2 的 OpenSSL 副本，便携包缩小约 3 MB
+- 构建：打包时剔除构建机上的外部 DLL——本机 JDK 8 的 `api-ms-win-*` stub 已清掉；CI 侧的 OpenSSL 副本没拦住（改进程 PATH 无效，PyInstaller 读注册表），实际只缩小 0.33 MB，5.0.4 才真正解决
 - 构建：CI 摘要记录 zip 体积、解压后体积与文件数，作为后续版本比对基线
 
 ## 5.0.2 — 2026-12-11
