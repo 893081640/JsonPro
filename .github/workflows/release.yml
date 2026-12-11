@@ -95,8 +95,26 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
-          python release.py $ver --notes "dist\JsonPro-v$ver-win64.zip" --notes-out release-notes.md
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path release-notes.md)) { throw "说明生成失败" }
+          $zip = "dist\JsonPro-v$ver-win64.zip"
+          python release.py $ver --notes $zip --notes-out release-notes.md
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path release-notes.md)) {
+            # 老 tag 上的 release.py 还没有 --notes，退化成一段最小说明，保证历史 tag 也能重打
+            Write-Host "release.py --notes 不可用，改用最小说明"
+            $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+            $mb = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+            $fence = '```'
+            @"
+          ### 下载
+
+          解压 JsonPro-v$ver-win64.zip（$mb MB）即用，无需安装 Python。JsonPro.exe、jbcli.exe 与 _internal\ 必须放在同一目录。
+
+          ### 校验
+
+          $fence
+          SHA256  $sha
+          $fence
+          "@ | Set-Content -Path release-notes.md -Encoding utf8
+          }
           Get-Content release-notes.md -TotalCount 4 -Encoding utf8
 
       - name: 发布
