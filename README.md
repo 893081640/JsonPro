@@ -18,6 +18,7 @@
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-2f6f4e">
   <img alt="version" src="https://img.shields.io/badge/version-5.0-4f8ef7">
+  <a href="https://github.com/893081640/JsonPro/actions/workflows/release.yml"><img alt="build" src="https://github.com/893081640/JsonPro/actions/workflows/release.yml/badge.svg"></a>
 </p>
 
 ![界面截图](docs/screenshot.png)
