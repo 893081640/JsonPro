@@ -14,6 +14,10 @@ on:
         description: "Release 已有同名附件时也覆盖"
         type: boolean
         default: false
+      dry_run:
+        description: "只打包，不发版（验证用）"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -66,7 +70,11 @@ jobs:
 
       # build.py 会顺带跑自检：--smoke 建一次不映射到桌面的窗口 + jbcli --version
       - name: 打包
-        run: python build.py
+        shell: pwsh
+        run: |
+          # 让 PowerShell 按 UTF-8 解码 Python 的输出，否则中文日志会变乱码
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          python build.py
 
       - name: 核对产物
         shell: pwsh
@@ -81,16 +89,18 @@ jobs:
           Write-Host $out
 
       # 说明格式与本地 release.py 完全一致（含 SHA256），避免两处各写一套
+      # 由 Python 直接写文件：Windows 上管道会把 UTF-8 当成代码页解码，中文会变乱码
       - name: 生成 Release 说明
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
-          python release.py $ver --notes "dist\JsonPro-v$ver-win64.zip" |
-            Out-File -FilePath release-notes.md -Encoding utf8
-          if (-not (Test-Path release-notes.md)) { throw "说明生成失败" }
-          Get-Content release-notes.md -TotalCount 4
+          python release.py $ver --notes "dist\JsonPro-v$ver-win64.zip" --notes-out release-notes.md
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path release-notes.md)) { throw "说明生成失败" }
+          Get-Content release-notes.md -TotalCount 4 -Encoding utf8
 
       - name: 发布
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -112,7 +122,7 @@ jobs:
             gh release edit $tag --notes-file release-notes.md
             if ($LASTEXITCODE -ne 0) { throw "更新说明失败" }
           } else {
-            gh release create $tag $zip --title "JsonPro $tag" --notes-file release-notes.md
+            gh release create $tag $zip --verify-tag --title "JsonPro $tag" --notes-file release-notes.md
             if ($LASTEXITCODE -ne 0) { throw "创建 Release 失败" }
           }
 
@@ -123,4 +133,16 @@ jobs:
 
           - 便携包：``JsonPro-v$ver-win64.zip``
           - Release：$url
+          "@ >> $env:GITHUB_STEP_SUMMARY
+
+      - name: 只打包，不发版
+        if: ${{ github.event.inputs.dry_run == 'true' }}
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          Write-Host "dry_run：产物已通过自检，未发版"
+          @"
+          ### JsonPro $ver 打包通过（dry_run）
+
+          没有创建或修改 Release。关闭 dry_run 再跑一次即可发版。
           "@ >> $env:GITHUB_STEP_SUMMARY

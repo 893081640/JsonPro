@@ -281,6 +281,7 @@ def main() -> int:
     ap.add_argument("--force", action="store_true", help="允许版本号不递增")
     ap.add_argument("--ci", action="store_true", help="不本地打包，推 tag 后交给 GitHub Actions 出包")
     ap.add_argument("--notes", metavar="ZIP", help="只打印 Release 说明（CI 用），不打包不发版")
+    ap.add_argument("--notes-out", metavar="PATH", help="把说明写进文件而不是 stdout（避免 Windows 管道的编码问题）")
     args = ap.parse_args()
 
     ver = args.version.lstrip("v")
@@ -295,7 +296,15 @@ def main() -> int:
         if not zip_path.exists():
             die(f"找不到 {zip_path}")
         section = changelog_body(ver) or "- 详见仓库的 CHANGELOG.md"
-        print(release_notes(ver, section, zip_path, sha256(zip_path)))
+        text = release_notes(ver, section, zip_path, sha256(zip_path))
+        if args.notes_out:
+            out = Path(args.notes_out)
+            if not out.is_absolute():
+                out = ROOT / out
+            out.write_text(text, encoding="utf-8")
+            print(f"说明已写入 {out.name}（{len(text)} 字符）")
+        else:
+            print(text)
         return 0
 
     old = current_version()
