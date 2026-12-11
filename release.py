@@ -2,7 +2,7 @@
 """一条命令发一个新版本。
 
     python release.py 5.1 "修复：超长单行导致的高亮卡顿"
-    python release.py 5.1                  # CHANGELOG 里已经写好 ## 5.1 段落时，直接沿用
+    python release.py 5.1                  # 把 CHANGELOG「## 未发布」整段升格成 ## 5.1
     python release.py 5.1 --dry-run        # 只打印会改哪些文件，不动手
     python release.py 5.1 --skip-build     # 复用 dist 里已打好的包（补发/重传用）
     python release.py 5.1 --no-push        # 改文件 + 打包 + 提交，不推送、不发 Release
@@ -76,6 +76,11 @@ def vt(ver: str) -> tuple[int, ...]:
     return tuple(int(x) for x in ver.split("."))
 
 
+def clean_body(text: str) -> str:
+    """去掉模板注释与首尾空白，判断段落是不是真的写了内容。"""
+    return re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
+
+
 def changelog_body(ver: str) -> str | None:
     """取出 CHANGELOG 里 ## ver 这一节的正文。"""
     if not CHANGELOG.exists():
@@ -86,7 +91,7 @@ def changelog_body(ver: str) -> str | None:
         return None
     rest = text[m.end():]
     nxt = re.search(r"(?m)^##\s", rest)
-    return (rest[: nxt.start()] if nxt else rest).strip()
+    return clean_body(rest[: nxt.start()] if nxt else rest)
 
 
 def insert_changelog(ver: str, note: str) -> None:
@@ -98,6 +103,30 @@ def insert_changelog(ver: str, note: str) -> None:
     else:
         text = text.rstrip() + "\n\n" + block
     CHANGELOG.write_text(text, encoding="utf-8")
+
+
+def promote_unreleased(ver: str, note: str | None) -> str | None:
+    """把「## 未发布」这一段改名成目标版本号，正文原样保留。
+
+    返回 None 表示没有「未发布」段落；返回空串表示段落存在但没内容。
+    """
+    if not CHANGELOG.exists():
+        return None
+    text = CHANGELOG.read_text(encoding="utf-8")
+    m = re.search(r"(?m)^##\s+(?:未发布|Unreleased)\b.*$", text)
+    if not m:
+        return None
+    rest = text[m.end():]
+    nxt = re.search(r"(?m)^##\s", rest)
+    end = m.end() + (nxt.start() if nxt else len(rest))
+    body = clean_body(text[m.end():end])
+    if not body:
+        if not note:
+            return ""
+        body = f"- {note}"
+    head = f"## {ver} — {date.today().isoformat()}"
+    CHANGELOG.write_text(text[: m.start()] + f"{head}\n\n{body}\n\n" + text[end:], encoding="utf-8")
+    return body
 
 
 def apply_edits(ver: str, dry: bool) -> None:
@@ -277,12 +306,19 @@ def main() -> int:
     else:
         section = changelog_body(ver)
         if section is None:
-            if not args.note:
-                die(f"CHANGELOG.md 里没有 ## {ver} 段落",
-                    f"先在 CHANGELOG.md 写好 ## {ver}，或者在命令后面加一句话摘要")
-            insert_changelog(ver, args.note)
-            section = changelog_body(ver) or ""
-            print(f"  已插入 ## {ver}")
+            promoted = promote_unreleased(ver, args.note)
+            if promoted is None:
+                if not args.note:
+                    die(f"CHANGELOG.md 里没有 ## {ver} 段落",
+                        "先在「## 未发布」下记几条，或者在命令后面加一句话摘要")
+                insert_changelog(ver, args.note)
+                section = changelog_body(ver) or ""
+                print(f"  已插入 ## {ver}")
+            elif not promoted:
+                die("「## 未发布」段落还是空的", "先写几条，或者在命令后面加一句话摘要")
+            else:
+                section = promoted
+                print(f"  已把「未发布」改成 ## {ver}（{len(section)} 字符）")
         else:
             print(f"  沿用已有的 ## {ver} 段落（{len(section)} 字符）")
 
