@@ -107,7 +107,14 @@ python build.py --dry-run   # 只看会执行什么命令
 
 产物在 `dist\`：目录版 `dist\JsonPro\`，便携包 `dist\JsonPro-v5.0-win64.zip`。exe 的文件属性会带上版本号（由 `build.py` 写入版本资源）。
 
-发版用 `python release.py 5.1 "一句话说明"`：同步版本号（py 常量 / 两个 README / 说明书）→ 打包自检 → 提交打 tag → 发 Release 并上传 zip，一次做完。版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+发版有两条路，版本变更都记在 [CHANGELOG.md](CHANGELOG.md)：
+
+```bash
+python release.py 5.1        # 本机打包：同步版本号 → 打包自检 → 提交打 tag → 发 Release
+python release.py 5.1 --ci   # 只推 tag：打包发版交给 GitHub Actions
+```
+
+推 `v*` tag 会触发 [.github/workflows/release.yml](.github/workflows/release.yml)：装依赖 → `build.py`（含自检）→ 核对 tag 与 `APP_VERSION` 一致 → 调 `release.py --notes` 生成说明 → 建 Release 并传 zip。如果 Release 已经有同名附件（本机刚发过），workflow 直接跳过；要重打就在 Actions 页手动运行并勾选 force。
 
 ## 目录结构
 
@@ -122,6 +129,9 @@ json_convert.py             YAML / XML / CSV 互转
 json_schema_check.py        Schema 校验（依赖 jsonschema，懒加载）
 cli_entry.py                命令行版入口（打包成 jbcli.exe）
 build.py                    一键打包
+release.py                  发版：同步版本号、打 tag、发 Release（--ci 交给 Actions）
+CHANGELOG.md                版本变更记录
+.github/workflows/release.yml   打 tag 时在 CI 里打包并发版
 json_beautifier.spec        PyInstaller 配置
 make_icon.py / make_icon_pro.py   图标生成（Qt 绘制，无 Pillow 依赖）
 app.ico                     应用图标

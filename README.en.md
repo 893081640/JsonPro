@@ -109,7 +109,14 @@ python build.py --dry-run   # show the commands without running them
 
 Output lands in `dist\`: the onedir build in `dist\JsonPro\`, the portable archive as `dist\JsonPro-v5.0-win64.zip`. `build.py` also stamps the version into the exe's version resource.
 
-Releasing is one command: `python release.py 5.1 "one-line summary"` bumps the version everywhere (py constants, both READMEs, the manual), builds and verifies, commits and tags, then publishes the release with the zip attached. See [CHANGELOG.md](CHANGELOG.md).
+There are two ways to release; either way the version history lives in [CHANGELOG.md](CHANGELOG.md):
+
+```bash
+python release.py 5.1        # build locally: bump versions → build & verify → commit, tag → publish release
+python release.py 5.1 --ci   # push the tag only: let GitHub Actions do the build and publish
+```
+
+Pushing a `v*` tag triggers [.github/workflows/release.yml](.github/workflows/release.yml): install deps → `build.py` (with its self-test) → check the tag matches `APP_VERSION` → generate notes via `release.py --notes` → create the release and upload the zip. If the release already carries an asset with the same name (you just published locally), the workflow skips; re-run it from the Actions tab with `force` checked to rebuild.
 
 ## Project layout
 
@@ -124,6 +131,9 @@ json_convert.py             YAML / XML / CSV conversion
 json_schema_check.py        schema validation (jsonschema, loaded lazily)
 cli_entry.py                CLI entry point (packaged as jbcli.exe)
 build.py                    one-command build
+release.py                  release helper: bump versions, tag, publish (--ci hands the build to Actions)
+CHANGELOG.md                version history
+.github/workflows/release.yml   build and publish from CI on tag push
 json_beautifier.spec        PyInstaller spec
 make_icon.py / make_icon_pro.py   icon generation (Qt drawing, no Pillow)
 app.ico                     application icon

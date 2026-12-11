@@ -6,6 +6,7 @@
     python release.py 5.1 --dry-run        # 只打印会改哪些文件，不动手
     python release.py 5.1 --skip-build     # 复用 dist 里已打好的包（补发/重传用）
     python release.py 5.1 --no-push        # 改文件 + 打包 + 提交，不推送、不发 Release
+    python release.py 5.1 --ci             # 本地不打包：推 tag 后由 GitHub Actions 出包发版
 
 它会依次做这些事：
     1. 校验版本号、确认工作区干净
@@ -14,6 +15,10 @@
     4. 调 build.py 打包（含自检与便携 zip）
     5. 提交、打 tag、推送
     6. 调 GitHub API 发 Release 并上传 zip，打印 SHA256
+
+CI 用的两个旁路开关：
+    --notes <zip>   只把 Release 说明打印到 stdout（不打包、不改文件），供 workflow 生成说明
+    --ci            跳过第 4、6 步，推完 tag 就交给 .github/workflows/release.yml
 """
 from __future__ import annotations
 
@@ -274,11 +279,25 @@ def main() -> int:
     ap.add_argument("--skip-build", action="store_true", help="复用 dist 里已有的 zip")
     ap.add_argument("--no-push", action="store_true", help="不推送、不发 Release")
     ap.add_argument("--force", action="store_true", help="允许版本号不递增")
+    ap.add_argument("--ci", action="store_true", help="不本地打包，推 tag 后交给 GitHub Actions 出包")
+    ap.add_argument("--notes", metavar="ZIP", help="只打印 Release 说明（CI 用），不打包不发版")
     args = ap.parse_args()
 
     ver = args.version.lstrip("v")
     if not re.fullmatch(r"\d+(\.\d+){1,2}", ver):
         die(f"版本号格式不对：{ver}", "用 5.1 或 5.1.0 这种形式")
+
+    if args.notes:
+        # 只出说明：workflow 拿到它直接当 gh release --notes-file
+        zip_path = Path(args.notes)
+        if not zip_path.is_absolute():
+            zip_path = ROOT / zip_path
+        if not zip_path.exists():
+            die(f"找不到 {zip_path}")
+        section = changelog_body(ver) or "- 详见仓库的 CHANGELOG.md"
+        print(release_notes(ver, section, zip_path, sha256(zip_path)))
+        return 0
+
     old = current_version()
     if vt(ver) <= vt(old) and not args.force:
         die(f"新版本 {ver} 不大于当前 {old}", "确实要重发就加 --force")
@@ -329,7 +348,11 @@ def main() -> int:
         return 0
 
     step(4, total, "打包")
-    if args.skip_build:
+    if args.ci:
+        print("  跳过本地打包，交给 GitHub Actions（workflow: release.yml）")
+        zip_path = None
+        digest = None
+    elif args.skip_build:
         zips = sorted(DIST.glob(f"*-v{ver}-win64.zip"), key=lambda p: p.stat().st_mtime)
         if not zips:
             die(f"dist 里没有 v{ver} 的 zip，去掉 --skip-build 重新打包")
@@ -337,10 +360,11 @@ def main() -> int:
         print(f"  复用 {zip_path.name}")
     else:
         zip_path = build(ver)
-    verify(ver)
-    digest = sha256(zip_path)
-    print(f"  {zip_path.name}  {zip_path.stat().st_size / 1048576:.1f} MB")
-    print(f"  SHA256 {digest}")
+    if not args.ci:
+        verify(ver)
+        digest = sha256(zip_path)
+        print(f"  {zip_path.name}  {zip_path.stat().st_size / 1048576:.1f} MB")
+        print(f"  SHA256 {digest}")
 
     step(5, total, "提交并打 tag")
     run(["git", "add", "-A"])
@@ -369,6 +393,14 @@ def main() -> int:
             print(r.stderr[-2000:], file=sys.stderr)
             die("推送 tag 失败", f"git push origin v{ver}")
     print("  已推送")
+
+    if args.ci:
+        owner, repo = slug()
+        step(5, total, "等待 GitHub Actions")
+        print("  已推送 tag，云端开始打包")
+        print(f"  进度：https://github.com/{owner}/{repo}/actions/workflows/release.yml")
+        print(f"  产物：https://github.com/{owner}/{repo}/releases/tag/v{ver}")
+        return 0
 
     step(6, total, "发布 Release")
     publish(ver, release_notes(ver, section, zip_path, digest), zip_path)
