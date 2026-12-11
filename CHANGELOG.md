@@ -9,6 +9,12 @@ python release.py 5.1            # 把「未发布」整段改成 ## 5.1 — 日
 python release.py 5.1 "修复：…"   # 还没攒条目时，直接用这句话生成一条
 ```
 
+## 未发布
+
+- 修复：打包版 `jbcli.exe` 从管道读含中文的 JSON 会直接失败（`'gbk' codec can't encode character`）——改为按字节读取，复用与文件相同的 UTF-8 / UTF-16 / GB18030 探测；重定向输出改用 UTF-8，emoji 不再被替换成 `?`
+- 构建：打包自检增加「管道喂中文」回归检查，这类问题以后每次出包都会拦下
+- 构建：GitHub Actions 固定 Python 3.13，与开发机一致（此前是 3.11，打出来的包运行时不同、体积大 3.5 MB）
+
 ## 5.0.1 — 2026-12-11
 
 - 构建：打 tag 后由 GitHub Actions 自动打包发版，`release.py --ci` 一条命令推到云端出包

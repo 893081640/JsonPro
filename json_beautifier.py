@@ -900,6 +900,31 @@ def _stdin_available() -> bool:
         return False
 
 
+def read_stdin_text() -> str:
+    """
+    读取管道输入，按字节解码。
+
+    不能直接用 sys.stdin.read()：PyInstaller 冻结后 stdio 会绑到 ANSI 代码页
+    （中文 Windows 上是 GBK）并按 errors="replace" 解码，UTF-8 字节被解成
+    U+FFFD，随后输出再按 GBK 编码就抛 UnicodeEncodeError。源码运行时 Python
+    用 UTF-8，问题不显形，所以只有打包版会踩。
+    这里拿原始字节，走和文件一样的 BOM / UTF-16 / UTF-8 / GB18030 探测。
+    """
+    stream = sys.stdin
+    buffer = getattr(stream, "buffer", None)
+    if buffer is None:                      # stdio 已被替换成纯文本流
+        return stream.read()
+    try:
+        raw = buffer.read()
+    except (AttributeError, OSError, ValueError):
+        return stream.read()
+    if isinstance(raw, str):                # 少见：buffer 也返回了文本
+        return raw
+    if not raw:
+        return ""
+    return decode_bytes(raw)[0]
+
+
 def _cli_diff(path_a: str, path_b: str, array_key: str = "") -> int:
     """命令行对比：打印结构化变更报告。"""
     from json_diff import diff, guess_key, to_text
@@ -917,8 +942,30 @@ def _cli_diff(path_a: str, path_b: str, array_key: str = "") -> int:
     return 0
 
 
+def _prepare_stdio() -> None:
+    """
+    调整输出流的编码，避免冻结版的 ANSI 代码页把结果写坏。
+
+    PyInstaller 打包后 sys.stdout 绑在系统代码页（中文 Windows 上是 GBK）：
+    控制台里遇到编不出的字符（emoji、有损解码留下的 U+FFFD）会抛
+    UnicodeEncodeError 打断整条命令；重定向到文件时又会把 JSON 写成 GBK，
+    别的工具按 UTF-8 读就是乱码。
+    所以控制台保持原编码、只把编不出的字符降级成 ?；管道与文件一律 UTF-8。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
 def run_cli(argv: list[str]) -> int:
     """批处理入口：多文件、stdin、通配符、目录输出、去重、查询、对比、CSV 导出。"""
+    _prepare_stdio()
+
     parser = argparse.ArgumentParser(description=f"{APP_NAME} v{APP_VERSION}（离线版）")
     parser.add_argument("inputs", nargs="*",
                         help="待处理的 JSON 文件，可多个；写 - 表示从标准输入读")
@@ -947,7 +994,7 @@ def run_cli(argv: list[str]) -> int:
 
     stdin_text: str | None = None
     if args.inputs == ["-"] or (not args.inputs and _stdin_available()):
-        stdin_text = sys.stdin.read()
+        stdin_text = read_stdin_text()
         args.inputs = ["<stdin>"]
     elif not args.inputs:
         parser.error("请至少指定一个输入文件；也可用 cat a.json | 本程序 - 从管道读取")

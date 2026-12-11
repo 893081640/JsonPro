@@ -369,6 +369,24 @@ def verify(onefile: bool, name: str) -> bool:
         else:
             out = raw.decode("utf-8", "replace").strip()
         ok(f"命令行版正常（{out[:60]}）")
+
+        # 冻结版 stdio 绑在 ANSI 代码页，以前管道喂中文必失败（U+FFFD → GBK 编码异常）。
+        # 每次打包都喂一段中文核对输出，避免这个坑再回来。
+        sample = '{"名":"中文","n":[1,2]}'
+        try:
+            pipe = subprocess.run([str(cli), "--minify"], cwd=str(cli.parent),
+                                  input=sample.encode("utf-8"),
+                                  timeout=120, capture_output=True)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            bad(f"命令行版管道测试失败：{exc}")
+            return False
+        got = (pipe.stdout or b"").decode("utf-8", "replace")
+        if pipe.returncode != 0 or sample not in got:
+            bad(f"命令行版经管道读中文异常，退出码 {pipe.returncode}")
+            for line in got.strip().splitlines()[-6:]:
+                print(f"  {line}")
+            return False
+        ok("命令行版管道读中文正常")
     return True
 
 

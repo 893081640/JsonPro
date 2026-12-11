@@ -45,7 +45,9 @@ jobs:
       - name: 安装 Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          # 必须和开发机一致：3.11 打出来的包是 python311.dll，
+          # 与本机验过的产物不是同一套运行时，体积也会差 3 MB 以上
+          python-version: "3.13"
           cache: pip
           cache-dependency-path: requirements.txt
 
