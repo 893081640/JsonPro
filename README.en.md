@@ -17,7 +17,7 @@
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-2f6f4e">
-  <img alt="version" src="https://img.shields.io/badge/version-5.0.1-4f8ef7">
+  <img alt="version" src="https://img.shields.io/badge/version-5.0.2-4f8ef7">
   <a href="https://github.com/893081640/JsonPro/actions/workflows/release.yml"><img alt="build" src="https://github.com/893081640/JsonPro/actions/workflows/release.yml/badge.svg"></a>
 </p>
 
@@ -84,7 +84,7 @@ With multiple input files, `-o` must be a directory (created if missing). Passin
 
 ## Download
 
-Grab `JsonPro-v5.0.1-win64.zip` (~34 MB) from [Releases](../../releases). Unzip and run — Python is not required.
+Grab `JsonPro-v5.0.2-win64.zip` (~34 MB) from [Releases](../../releases). Unzip and run — Python is not required.
 
 > `JsonPro.exe`, `jbcli.exe` and `_internal\` must stay in the same folder. `_internal` holds the Qt runtime and cannot be deleted separately.
 
@@ -108,7 +108,7 @@ python build.py --no-trim   # re-run this if the packaged app complains about mi
 python build.py --dry-run   # show the commands without running them
 ```
 
-Output lands in `dist\`: the onedir build in `dist\JsonPro\`, the portable archive as `dist\JsonPro-v5.0.1-win64.zip`. `build.py` also stamps the version into the exe's version resource.
+Output lands in `dist\`: the onedir build in `dist\JsonPro\`, the portable archive as `dist\JsonPro-v5.0.2-win64.zip`. `build.py` also stamps the version into the exe's version resource.
 
 There are two ways to release; either way the version history lives in [CHANGELOG.md](CHANGELOG.md):
 

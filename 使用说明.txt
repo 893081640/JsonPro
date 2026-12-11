@@ -1,4 +1,4 @@
-JsonPro v5.0.1（Fluent 离线版）
+JsonPro v5.0.2（Fluent 离线版）
 ================================================
 图标为蓝底三层嵌套角标：白色外框、琥珀内框、中心圆点。
 
@@ -200,7 +200,7 @@ Ctrl+滚轮   调整字号
     python build.py --no-trim  打包后提示缺少 Qt 插件时用这个重打
     python build.py --dry-run  只看会执行什么命令
 
-产物在 dist\ 下：目录版为 dist\JsonPro\，便携包为 dist\JsonPro-v5.0.1-win64.zip。
+产物在 dist\ 下：目录版为 dist\JsonPro\，便携包为 dist\JsonPro-v5.0.2-win64.zip。
 exe 的文件属性里会带上版本号（由 build.py 自动生成版本资源）。
 目录版会同时产出两个 exe：图形界面版与命令行版 jbcli.exe，它们共用同一个 _internal。
 
@@ -214,7 +214,7 @@ exe 的文件属性里会带上版本号（由 build.py 自动生成版本资源
 · 当前装的是目录版：两个 exe + _internal 共约 77.0 MB（157 个文件），
   实测「双击到窗口出现」约 3.0 秒；旧的单文件版同样条件约 6.9 秒（每次都要解压 53 MB）。
   Schema 校验与 YAML 转换是懒加载的，不用它们不会拖慢启动。
-· dist\JsonPro-v5.0.1-win64.zip（约 33.4 MB）解压即用，发给别人用这个。
+· dist\JsonPro-v5.0.2-win64.zip（约 33.4 MB）解压即用，发给别人用这个。
 · 想打成单文件：python build.py --onefile（约 32 MB，启动 5 秒左右，不含 jbcli）。
 · 全部处理在本机完成，不联网、不上传。
 · 超出双精度范围的数字（如 1e400）会写成 null 并在报告里提示：

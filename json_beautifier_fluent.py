@@ -52,7 +52,7 @@ from json_convert import HAS_YAML, csv_to_records, to_xml, to_yaml  # noqa: E402
 from json_views import JsonTreePanel  # noqa: E402
 
 APP_NAME = "JsonPro"
-APP_VERSION = "5.0.1"
+APP_VERSION = "5.0.2"
 SESSION_FILE = os.path.join(SETTINGS_DIR, "session.json")
 MAX_TABS = 12
 RECENT_LIMIT = 10

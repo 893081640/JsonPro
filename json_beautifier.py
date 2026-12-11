@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 # ---------------------------------------------------------------- 常量
 
 APP_NAME = "JsonPro"
-APP_VERSION = "5.0.1"
+APP_VERSION = "5.0.2"
 APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 INDENT_CHOICES = ("2", "4", "8", "Tab")
 # 超过这么多条记录就不逐条编码判重了（5 万条约 0.2 秒），界面显示「—」
