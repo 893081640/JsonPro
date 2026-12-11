@@ -9,7 +9,7 @@ python release.py 5.1            # 把「未发布」整段改成 ## 5.1 — 日
 python release.py 5.1 "修复：…"   # 还没攒条目时，直接用这句话生成一条
 ```
 
-## 未发布
+## 5.0.4 — 2026-12-11
 
 - 构建：真正剔除 Git for Windows 带进来的那套 OpenSSL 副本（`libcrypto-3-x64.dll` / `libssl-3-x64.dll`，约 7.9 MB）——5.0.3 只清了 api-set stub，靠改进程 PATH 拦不住 PyInstaller（它读注册表），本版改为在 spec 里判断：两套齐全才丢 -x64
 
