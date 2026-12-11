@@ -109,6 +109,8 @@ python build.py --dry-run   # show the commands without running them
 
 Output lands in `dist\`: the onedir build in `dist\JsonPro\`, the portable archive as `dist\JsonPro-v5.0-win64.zip`. `build.py` also stamps the version into the exe's version resource.
 
+Releasing is one command: `python release.py 5.1 "one-line summary"` bumps the version everywhere (py constants, both READMEs, the manual), builds and verifies, commits and tags, then publishes the release with the zip attached. See [CHANGELOG.md](CHANGELOG.md).
+
 ## Project layout
 
 ```

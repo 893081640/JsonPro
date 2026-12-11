@@ -107,6 +107,8 @@ python build.py --dry-run   # 只看会执行什么命令
 
 产物在 `dist\`：目录版 `dist\JsonPro\`，便携包 `dist\JsonPro-v5.0-win64.zip`。exe 的文件属性会带上版本号（由 `build.py` 写入版本资源）。
 
+发版用 `python release.py 5.1 "一句话说明"`：同步版本号（py 常量 / 两个 README / 说明书）→ 打包自检 → 提交打 tag → 发 Release 并上传 zip，一次做完。版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 目录结构
 
 ```
