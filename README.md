@@ -17,7 +17,7 @@
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-2f6f4e">
-  <img alt="version" src="https://img.shields.io/badge/version-5.0-4f8ef7">
+  <img alt="version" src="https://img.shields.io/badge/version-5.0.1-4f8ef7">
   <a href="https://github.com/893081640/JsonPro/actions/workflows/release.yml"><img alt="build" src="https://github.com/893081640/JsonPro/actions/workflows/release.yml/badge.svg"></a>
 </p>
 
@@ -84,7 +84,7 @@ jbcli --version
 
 ## 下载
 
-到 [Releases](../../releases) 下载 `JsonPro-v5.0-win64.zip`（约 34 MB），解压即用，无需安装 Python。
+到 [Releases](../../releases) 下载 `JsonPro-v5.0.1-win64.zip`（约 34 MB），解压即用，无需安装 Python。
 
 > `JsonPro.exe`、`jbcli.exe` 与 `_internal\` 必须在同一目录；`_internal` 是 Qt 运行库，不能单独删除。
 
@@ -106,7 +106,7 @@ python build.py --no-trim   # 打包后提示缺少 Qt 插件时用这个重打
 python build.py --dry-run   # 只看会执行什么命令
 ```
 
-产物在 `dist\`：目录版 `dist\JsonPro\`，便携包 `dist\JsonPro-v5.0-win64.zip`。exe 的文件属性会带上版本号（由 `build.py` 写入版本资源）。
+产物在 `dist\`：目录版 `dist\JsonPro\`，便携包 `dist\JsonPro-v5.0.1-win64.zip`。exe 的文件属性会带上版本号（由 `build.py` 写入版本资源）。
 
 发版有两条路，版本变更都记在 [CHANGELOG.md](CHANGELOG.md)：
 
