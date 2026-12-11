@@ -9,7 +9,7 @@ python release.py 5.1            # 把「未发布」整段改成 ## 5.1 — 日
 python release.py 5.1 "修复：…"   # 还没攒条目时，直接用这句话生成一条
 ```
 
-## 未发布
+## 5.0.3 — 2026-12-11
 
 - 构建：依赖版本全部钉死（PySide6 6.12.1、PyInstaller 6.22.3 等 21 项），CI 与开发机不再各解析一套，出包可复现
 - 构建：打包时剔除构建机 PATH 上的外部 DLL——本机 JDK 的 `api-ms-win-*` stub、CI 上 Git 与 MSYS2 的 OpenSSL 副本，便携包缩小约 3 MB
