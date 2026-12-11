@@ -1,0 +1,160 @@
+# JsonPro
+
+<p align="center">
+  <img src="docs/icon.png" width="112" alt="JsonPro">
+</p>
+
+<p align="center">
+  Windows 上的 JSON 工具箱：<b>格式化 · 修复 · JSONPath 查询 · 结构对比 · 格式互转 · 命令行</b><br>
+  Fluent 设计界面，全程离线，不联网、不上传任何数据。
+</p>
+
+<p align="center">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4">
+  <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB">
+  <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-2f6f4e">
+  <img alt="version" src="https://img.shields.io/badge/version-5.0-4f8ef7">
+</p>
+
+![界面截图](docs/screenshot.png)
+
+## 为什么会有这个工具
+
+日常处理接口返回、日志导出、别人发来的配置文件时，格式错误往往不止一处：注释、尾逗号、单引号、少了半个括号。多数在线工具的做法是把整段内容传到服务器，出错就只回一句「解析失败」。
+
+JsonPro 把这件事做完整：**先诊断，再修复，每一步都告诉你在第几行改了什么**；修不了的地方明确标红，而不是假装成功。所有处理都在本机完成。
+
+## 功能一览
+
+| 分类 | 能力 |
+| --- | --- |
+| 格式化 | 缩进 2 / 4 / 8 空格或 Tab，中文不转义，保留键顺序 |
+| 修复 | 注释、单引号、尾逗号、裸键、括号缺失/多余/不匹配、BOM、零宽字符、双重编码、NDJSON |
+| 解析 | 自动补齐括号、剥多重编码；`.jsonl` / `.ndjson` 按行合并成数组 |
+| 查询 | JSONPath：取值、下标、切片、递归、过滤、`&&` / `\|\|`；结果可「仅保留命中」写回 |
+| 浏览 | 树形折叠视图，懒加载渲染，50 万条数据不卡；右键复制路径 / 值 / 子树 |
+| 对比 | 结构化对比（报 `$.data[2].name` 这样的路径）+ 纯文本逐行模式，可导出报告 |
+| 转换 | JSON → YAML、JSON → XML、CSV → JSON，也支持导出 CSV（UTF-8-SIG，Excel 直接开） |
+| 校验 | JSON Schema 校验，逐条列出违规路径与原因；重复键检测 |
+| 整理 | 主键去重（保留首条/末条）、字段筛选、隐藏 null 与空串 |
+| 命令行 | `jbcli.exe` 支持管道、通配符、批量输出、查询、对比、统计 |
+
+## 一些细节
+
+**修复是逐条解释的。** 报告区会写明「第 N 行：删除尾逗号」，点一下跳到原文对应行并高亮；修不了的（比如缺冒号）标红并给出准确行列。孤立代理字符 `\ud800` 这类合法转义但无法编码的内容会替换成 `�` 并说明原因，避免保存时才炸。
+
+**大文件不装样子。** 超过 150 万字符或单行超 4000 字符时自动关闭语法高亮（逐字符着色会让界面卡死），缩进、查找、复制照常；嵌套超过 900 层直接提示「层级过深」，不会栈溢出崩溃。
+
+**编码认得全。** UTF-8（含 BOM）、UTF-16 LE/BE、UTF-32、GB18030 自动识别，记事本存的无 BOM「Unicode」也能认出来；保存时可选 UTF-8 / UTF-8 BOM / GBK。
+
+**编辑不丢东西。** 最多 12 个标签，各页互不干扰；退出时把内容存进 `session.json`，下次原样恢复；关掉最后一页是清空该页，不会退出程序。
+
+**单实例 + 崩溃日志。** 重复双击不再开第二个窗口，而是把已有窗口提到前面；未捕获异常写入 `%APPDATA%\JsonBeautifier\crash.log`。
+
+## 快捷键
+
+| 快捷键 | 作用 | 快捷键 | 作用 |
+| --- | --- | --- | --- |
+| `Ctrl+Enter` | 美化 | `Ctrl+F` | 查找 |
+| `Ctrl+R` | 诊断修复 | `Ctrl+T` | 新建标签 |
+| `Ctrl+O` | 打开文件 | `Ctrl+W` | 关闭标签 |
+| `Ctrl+S` | 另存为 JSON | `Ctrl+Z` | 撤销（含写回、仅保留命中） |
+| `Ctrl+滚轮` | 调整字号 | | |
+
+## 命令行
+
+图形版是 Windows 子系统程序，没有控制台，所以另配了 `jbcli.exe`，两者共用同一套引擎。
+
+```bash
+jbcli 输入.json -o 输出.json --indent 4
+jbcli *.jsonl -o 输出目录 --dedup --dedup-key id --hide-empty --csv
+jbcli 输入.json --check                 # 只校验并打印统计
+type a.json | jbcli --minify            # 从管道读，压成单行
+type a.json | jbcli --query "$.data[*].id"
+jbcli --diff 旧.json 新.json            # 结构化对比
+jbcli --version
+```
+
+多个输入文件时，`-o` 必须是目录（不存在会自动创建）；写成单个文件名会被直接拒绝，而不是依次覆盖只剩最后一个。
+
+## 下载
+
+到 [Releases](../../releases) 下载 `JsonPro-v5.0-win64.zip`（约 34 MB），解压即用，无需安装 Python。
+
+> `JsonPro.exe`、`jbcli.exe` 与 `_internal\` 必须在同一目录；`_internal` 是 Qt 运行库，不能单独删除。
+
+## 从源码运行
+
+```bash
+pip install -r requirements.txt
+python json_beautifier_fluent.py              # 打开界面
+python json_beautifier_fluent.py --selftest   # 自检（会真的建窗口、跑查询与对比）
+python json_beautifier.py --smoke             # 冒烟：建窗口再关掉，不映射到桌面
+```
+
+## 打包
+
+```bash
+python build.py             # 清理 → 打包 → 自检 → 生成便携 zip（推荐）
+python build.py --onefile   # 打成单文件 exe
+python build.py --no-trim   # 打包后提示缺少 Qt 插件时用这个重打
+python build.py --dry-run   # 只看会执行什么命令
+```
+
+产物在 `dist\`：目录版 `dist\JsonPro\`，便携包 `dist\JsonPro-v5.0-win64.zip`。exe 的文件属性会带上版本号（由 `build.py` 写入版本资源）。
+
+## 目录结构
+
+```
+json_beautifier_fluent.py   界面层（Fluent 窗口、标签页、树形视图、对比面板）
+json_beautifier.py          解析引擎 + 变换 + 命令行
+json_repair.py              诊断与修复
+json_path.py                JSONPath 查询引擎
+json_diff.py                结构化对比 + 文本对比
+json_views.py               树形折叠视图
+json_convert.py             YAML / XML / CSV 互转
+json_schema_check.py        Schema 校验（依赖 jsonschema，懒加载）
+cli_entry.py                命令行版入口（打包成 jbcli.exe）
+build.py                    一键打包
+json_beautifier.spec        PyInstaller 配置
+make_icon.py / make_icon_pro.py   图标生成（Qt 绘制，无 Pillow 依赖）
+app.ico                     应用图标
+使用说明.txt                 完整功能说明（随发布包分发）
+```
+
+## 配置
+
+```
+%APPDATA%\JsonBeautifier\fluent.ini    窗口位置、主题、选项、最近文件
+%APPDATA%\JsonBeautifier\session.json  上次未保存的标签内容
+%APPDATA%\JsonBeautifier\crash.log     崩溃日志，只在出问题时生成
+```
+
+删除该目录即可恢复到初始状态。
+
+## 已知限制
+
+- 仅提供 Windows 版本（Mica / 亚克力效果需 Win11 且开启「透明效果」，否则自动退回纯色底）。
+- 嵌套深度上限 900 层；超出双精度范围的数字（如 `1e400`）写成 `null` 并在报告中提示——JSON 没有 `Infinity` 字面量，照原样输出会让别的工具读不了。
+- 记录数超过 5 万条时跳过重复项统计，卡片显示「—」，避免大文件白等。
+- 同时最多 12 个标签，开满后再打开文件会提示并取消，不会顶掉正在看的数据。
+
+## 许可证
+
+[GPL-3.0](LICENSE)。
+
+采用 GPLv3 不是可选项：界面基于 [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PySide6-Fluent-Widgets)，该项目以 GPLv3 分发；因此本程序整体也必须以 GPLv3 发布。发布二进制时，源码即本仓库。
+
+第三方组件：
+
+| 组件 | 许可证 |
+| --- | --- |
+| [PySide6](https://www.qt.io/qt-for-python)（Qt for Python） | LGPLv3 / 商业 |
+| [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PySide6-Fluent-Widgets) | GPLv3 |
+| [jsonschema](https://github.com/python-jsonschema/jsonschema) | MIT |
+| [PyYAML](https://pyyaml.org/) | MIT |
+| [PyInstaller](https://pyinstaller.org/)（仅打包） | GPLv2 + 例外条款 |
+
+## 致谢
+
+图标与界面基于 Qt / PySide6 与 PySide6-Fluent-Widgets 实现；Fluent 视觉规范来自 Microsoft Design。

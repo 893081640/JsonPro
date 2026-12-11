@@ -1,0 +1,11 @@
+* text=auto
+
+# 源码统一 LF，Windows 脚本保留 CRLF
+*.py   text eol=lf
+*.md   text eol=lf
+*.spec text eol=lf
+*.txt  text eol=crlf
+*.bat  text eol=crlf
+
+*.ico  binary
+*.png  binary

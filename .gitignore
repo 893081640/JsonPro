@@ -1,0 +1,27 @@
+# ---------- 打包产物（体积大，不入库） ----------
+build/
+dist/
+_internal/
+*.exe
+*.zip
+
+# 图标设计稿导出的位图（图标源文件 app.ico 与生成脚本仍在版本控制内）
+_design/out/
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---------- 运行期生成 ----------
+crash.log
+*.log
+session.json
+
+# ---------- 编辑器 / 系统 ----------
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
