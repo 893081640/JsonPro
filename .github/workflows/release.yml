@@ -76,12 +76,9 @@ jobs:
         run: |
           # 让 PowerShell 按 UTF-8 解码 Python 的输出，否则中文日志会变乱码
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          # runner 的 PATH 里有 Git 的 mingw64\bin 和 MSYS2 的 msys64\usr\bin。
-          # PyInstaller 按 PATH 搜 DLL，会把这两处的 OpenSSL 副本也收进包（多出约 8 MB），
-          # 而 _ssl.pyd 真正需要的那份就在 Python 自己的 DLLs\ 下，剔掉 PATH 反而是对的。
-          $drop = $env:PATH -split ';' | Where-Object { $_ -match 'mingw64|msys64' }
-          foreach ($p in $drop) { Write-Host "PATH 移除：$p" }
-          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -notmatch 'mingw64|msys64' }) -join ';'
+          # 别指望从进程 PATH 里删掉 Git / msys64 来瘦身：PyInstaller 搜 DLL 用的是注册表里的
+          # 系统 PATH（get_windows_system_paths），改 $env:PATH 不起作用（5.0.3 实测无效）。
+          # 重复的 OpenSSL 交给 spec 的 _drop_openssl_dupes 处理。
           python build.py
 
       - name: 核对产物

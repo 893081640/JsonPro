@@ -194,6 +194,29 @@ def _drop_foreign_stubs(items):
     return kept, dropped
 
 
+# python.org 官方 Python 的 _ssl / _hashlib 依赖无后缀的 libcrypto-3.dll / libssl-3.dll；
+# Git for Windows（注册表 PATH 里的 mingw64\bin）另有一套 -x64 命名的，PyInstaller 会一并收进来。
+# 实测包内只有 libssl-3-x64 引用 libcrypto-3-x64，没有任何模块引用 libssl-3-x64 —— 纯冗余。
+# 反向不能做：standalone 构建的 Python 只有 -x64 一套，丢了 https 就废，所以必须两套齐全才丢。
+OPENSSL_OFFICIAL = ("libcrypto-3.dll", "libssl-3.dll")
+OPENSSL_MINGW = ("libcrypto-3-x64.dll", "libssl-3-x64.dll")
+
+
+def _drop_openssl_dupes(items):
+    """官方无后缀版齐全时，丢掉 Git 带上来的 -x64 副本。返回 (保留项, 去掉个数)。"""
+    names = {item[0].replace("\\", "/").rsplit("/", 1)[-1].lower() for item in items}
+    if not all(n in names for n in OPENSSL_OFFICIAL):
+        return items, 0
+    kept, dropped = [], 0
+    for item in items:
+        low = item[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if low in OPENSSL_MINGW:
+            dropped += 1
+            continue
+        kept.append(item)
+    return kept, dropped
+
+
 def _slim_binaries(items):
     """去掉确定不用的 DLL 与多余翻译文件。返回 (保留项, 去掉个数)。"""
     kept, dropped = [], 0
@@ -221,18 +244,23 @@ if not NO_TRIM:
     new_binaries, dropped_m = _drop_foreign_stubs(new_binaries)
     new_datas, dropped_n = _drop_foreign_stubs(new_datas)
     dropped_s += dropped_m + dropped_n
+    # 两套 OpenSSL 同时在时，丢掉 Git 的 -x64 那份
+    new_binaries, dropped_o = _drop_openssl_dupes(new_binaries)
+    dropped_s += dropped_o
     # 安全闸：平台插件必须还在，否则宁可整包不裁剪（不同版本布局可能是 platforms/ 或 PySide6/Qt/plugins/…）
     has_platform = any(entry[0].replace("\\", "/").endswith(("platforms/qwindows.dll", "qwindows.dll"))
                        for entry in new_binaries)
     if has_platform:
         a.binaries, a.datas = new_binaries, new_datas
         print(f"[spec] 已裁剪 Qt 插件 {dropped_b + dropped_d} 个、多余文件 {dropped_s} 个"
-              f"（其中外部 API-set stub {dropped_m + dropped_n} 个），保留 {len(KEEP_PLUGINS)} 组插件")
+              f"（外部 API-set stub {dropped_m + dropped_n} 个、OpenSSL 副本 {dropped_o} 个），"
+              f"保留 {len(KEEP_PLUGINS)} 组插件")
     else:
         print("[spec] 未找到 platforms/qwindows，跳过插件裁剪（避免打出无法启动的包）")
     # 命令行版只有解释器与几个 C 扩展，同样过一遍瘦身
     a_cli.binaries, _ = _slim_binaries(a_cli.binaries)
     a_cli.binaries, _ = _drop_foreign_stubs(a_cli.binaries)
+    a_cli.binaries, _ = _drop_openssl_dupes(a_cli.binaries)
 else:
     print("[spec] JB_NO_TRIM=1，保留全部 Qt 插件")
 
