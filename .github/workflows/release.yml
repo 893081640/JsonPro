@@ -38,12 +38,12 @@ jobs:
 
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: 安装 Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -114,6 +114,8 @@ jobs:
           SHA256  $sha
           $fence
           "@ | Set-Content -Path release-notes.md -Encoding utf8
+            # 兜底成功了，主动清零：否则本步会沿用 python 的退出码被判失败
+            $LASTEXITCODE = 0
           }
           Get-Content release-notes.md -TotalCount 4 -Encoding utf8
 
