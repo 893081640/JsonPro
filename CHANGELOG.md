@@ -9,6 +9,12 @@ python release.py 5.1            # 把「未发布」整段改成 ## 5.1 — 日
 python release.py 5.1 "修复：…"   # 还没攒条目时，直接用这句话生成一条
 ```
 
+## 未发布
+
+- 构建：依赖版本全部钉死（PySide6 6.12.1、PyInstaller 6.22.3 等 21 项），CI 与开发机不再各解析一套，出包可复现
+- 构建：打包时剔除构建机 PATH 上的外部 DLL——本机 JDK 的 `api-ms-win-*` stub、CI 上 Git 与 MSYS2 的 OpenSSL 副本，便携包缩小约 3 MB
+- 构建：CI 摘要记录 zip 体积、解压后体积与文件数，作为后续版本比对基线
+
 ## 5.0.2 — 2026-12-11
 
 - 修复：打包版 `jbcli.exe` 从管道读含中文的 JSON 会直接失败（`'gbk' codec can't encode character`）——改为按字节读取，复用与文件相同的 UTF-8 / UTF-16 / GB18030 探测；重定向输出改用 UTF-8，emoji 不再被替换成 `?`

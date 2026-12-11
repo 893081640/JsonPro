@@ -166,6 +166,33 @@ DROP_DLL_PREFIXES = ("qt6pdf", "qt6quick", "qt6qml", "qt6multimedia", "qt6spatia
                      "avcodec-", "avformat-", "avutil-", "avdevice-", "swscale-", "swresample-")
 KEEP_TRANSLATIONS = ("zh_cn.qm", "_en.qm")
 
+# 构建机的 PATH 上常有第三方目录（本机 D:\Java\jdk1.8\bin、GitHub runner 的 C:\msys64\usr\bin），
+# 里面带着 api-ms-win-*.dll 这类 API-set stub。PyInstaller 按名字搜索 DLL 时会把外部副本收进来，
+# 而 Windows 10+ 由系统 API set 解析，包内不需要 —— 只保留 Python 安装目录自带的那份。
+API_SET_STUB_PREFIX = "api-ms-win-"
+import sys as _sys
+PY_PREFIX = os.path.abspath(_sys.prefix).replace("\\", "/").lower().rstrip("/")
+
+
+def _is_foreign(item):
+    """源路径是否来自 Python 安装目录之外（相对路径视为包内文件，不算外部）。"""
+    src = str(item[1]).replace("\\", "/")
+    if not os.path.isabs(src):
+        return False
+    return not src.lower().startswith(PY_PREFIX + "/")
+
+
+def _drop_foreign_stubs(items):
+    """丢掉从外部目录捡来的 API-set stub。返回 (保留项, 去掉个数)。"""
+    kept, dropped = [], 0
+    for item in items:
+        low = item[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if low.startswith(API_SET_STUB_PREFIX) and _is_foreign(item):
+            dropped += 1
+            continue
+        kept.append(item)
+    return kept, dropped
+
 
 def _slim_binaries(items):
     """去掉确定不用的 DLL 与多余翻译文件。返回 (保留项, 去掉个数)。"""
@@ -190,17 +217,22 @@ if not NO_TRIM:
     # 翻译文件在 datas 里，同样只留中英文
     new_datas, dropped_t = _slim_binaries(new_datas)
     dropped_s += dropped_t
+    # 构建机 PATH 上的 JDK / MSYS2 会带来外部 API-set stub
+    new_binaries, dropped_m = _drop_foreign_stubs(new_binaries)
+    new_datas, dropped_n = _drop_foreign_stubs(new_datas)
+    dropped_s += dropped_m + dropped_n
     # 安全闸：平台插件必须还在，否则宁可整包不裁剪（不同版本布局可能是 platforms/ 或 PySide6/Qt/plugins/…）
     has_platform = any(entry[0].replace("\\", "/").endswith(("platforms/qwindows.dll", "qwindows.dll"))
                        for entry in new_binaries)
     if has_platform:
         a.binaries, a.datas = new_binaries, new_datas
-        print(f"[spec] 已裁剪 Qt 插件 {dropped_b + dropped_d} 个、多余文件 {dropped_s} 个，"
-              f"保留 {len(KEEP_PLUGINS)} 组插件")
+        print(f"[spec] 已裁剪 Qt 插件 {dropped_b + dropped_d} 个、多余文件 {dropped_s} 个"
+              f"（其中外部 API-set stub {dropped_m + dropped_n} 个），保留 {len(KEEP_PLUGINS)} 组插件")
     else:
         print("[spec] 未找到 platforms/qwindows，跳过插件裁剪（避免打出无法启动的包）")
     # 命令行版只有解释器与几个 C 扩展，同样过一遍瘦身
     a_cli.binaries, _ = _slim_binaries(a_cli.binaries)
+    a_cli.binaries, _ = _drop_foreign_stubs(a_cli.binaries)
 else:
     print("[spec] JB_NO_TRIM=1，保留全部 Qt 插件")
 
