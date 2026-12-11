@@ -2,11 +2,11 @@
   <b>简体中文</b> · <a href="README.en.md">English</a>
 </p>
 
-# JsonPro
-
 <p align="center">
   <img src="docs/icon.png" width="112" alt="JsonPro">
 </p>
+
+<h1 align="center">JsonPro</h1>
 
 <p align="center">
   Windows 上的 JSON 工具箱：<b>格式化 · 修复 · JSONPath 查询 · 结构对比 · 格式互转 · 命令行</b><br>
