@@ -65,7 +65,7 @@ from json_schema_gen import infer_schema  # noqa: E402
 from json_batch import BatchDialog  # noqa: E402
 
 APP_NAME = "JsonPro"
-APP_VERSION = "5.0.4"
+APP_VERSION = "5.1"
 APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 SESSION_FILE = os.path.join(SETTINGS_DIR, "session.json")
 MAX_TABS = 12
