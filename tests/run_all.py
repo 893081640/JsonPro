@@ -24,6 +24,7 @@ SUITES = [
     ("gui-1", "run_gui_tests.py"),
     ("gui-2", "run_gui_tests2.py"),
     ("gui-3", "run_gui_tests3.py"),
+    ("gui-4", "run_gui_tests4.py"),
     ("gui-fix", "gui_fix_tests.py"),
     ("frozen", "run_frozen_tests.py"),
 ]

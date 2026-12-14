@@ -74,6 +74,7 @@ class JsonTreePanel(QWidget):
         super().__init__(parent)
         self._obj = None
         self._loading = False
+        self._pending_expand: set[str] = set()
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -200,6 +201,41 @@ class JsonTreePanel(QWidget):
             note = f"没有找到 “{text}”"
         self.hint.setText(note)
 
+    # ------------------------------------------------------------ 状态
+    def scroll_state(self) -> dict:
+        expanded = []
+
+        def walk(item):
+            if item.isExpanded() and item.data(0, ROLE_PATH):
+                expanded.append(item.data(0, ROLE_PATH))
+            for index in range(item.childCount()):
+                child = item.child(index)
+                if child.data(0, ROLE_MORE) is None:
+                    walk(child)
+
+        root = self.tree.invisibleRootItem()
+        for index in range(root.childCount()):
+            walk(root.child(index))
+        return {"v": self.tree.verticalScrollBar().value(), "expanded": expanded[-300:]}
+
+    def restore_state(self, state: dict | None) -> None:
+        if not state:
+            return
+        self._pending_expand = set(state.get("expanded") or ())
+        root = self.tree.invisibleRootItem()
+        for index in range(root.childCount()):
+            self._restore_expand(root.child(index))
+        self.tree.verticalScrollBar().setValue(int(state.get("v") or 0))
+
+    def _restore_expand(self, item: QTreeWidgetItem) -> None:
+        path = item.data(0, ROLE_PATH)
+        if path in getattr(self, "_pending_expand", set()):
+            item.setExpanded(True)            # 触发懒加载，子项随后补齐
+        for index in range(item.childCount()):
+            child = item.child(index)
+            if child.data(0, ROLE_MORE) is None:
+                self._restore_expand(child)
+
     # ------------------------------------------------------------ 内部
     def _on_filter_changed(self, text: str) -> None:
         if not text.strip():
@@ -232,6 +268,12 @@ class JsonTreePanel(QWidget):
             self.tree.setUpdatesEnabled(True)
             self._loading = False
         item.setData(0, ROLE_LOADED, True)
+        # 恢复会话时：这一节点当初是展开的，子项刚补出来，继续往下恢复
+        if item.data(0, ROLE_PATH) in self._pending_expand:
+            for index in range(item.childCount()):
+                child = item.child(index)
+                if child.data(0, ROLE_MORE) is None:
+                    self._restore_expand(child)
 
     def _fill(self, item: QTreeWidgetItem, value: object, path: str) -> None:
         if isinstance(value, dict):
