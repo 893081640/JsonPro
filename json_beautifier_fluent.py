@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -74,6 +75,17 @@ def split_keys(text: str) -> list[str] | None:
     """「id, code」→ ["id", "code"]；空串返回 None。"""
     keys = [k.strip() for k in text.replace("，", ",").replace("、", ",").split(",") if k.strip()]
     return keys or None
+
+
+_LINE_NOISE = re.compile(r"第\s*\d+\s*行第\s*\d+\s*列\s*[：:—\-]*\s*")
+
+
+def failure_reason(exc, has_line: bool = False) -> str:
+    """异常 → 一句能塞进状态栏的原因。已经有行号前缀时，把消息里重复的行列号去掉。"""
+    text = str(exc).split("\n")[0].strip()
+    if has_line:
+        text = _LINE_NOISE.sub("", text)
+    return text
 
 
 def run_pipeline(text: str, *, indent: str = "4", sort_keys: bool = False, repair: bool = True,
@@ -743,6 +755,29 @@ class FieldDialog(MessageBoxBase):
         return names
 
 
+class DiscardDialog(MessageBoxBase):
+    """关闭标签前的确认：内容只在内存里，关掉就没了，所以必须问一句。"""
+
+    def __init__(self, title: str, detail: str, parent=None):
+        super().__init__(parent)
+        self.titleLabel = SubtitleLabel("丢弃这一页的内容？", self)
+        self.viewLayout.addWidget(self.titleLabel)
+
+        body = BodyLabel(f"「{title}」里的内容还没有存成文件，关闭后无法撤销。", self)
+        body.setWordWrap(True)
+        self.viewLayout.addWidget(body)
+
+        if detail:
+            hint = CaptionLabel(detail, self)
+            hint.setTextColor(QColor(120, 120, 120), QColor(170, 170, 170))
+            hint.setWordWrap(True)
+            self.viewLayout.addWidget(hint)
+
+        self.yesButton.setText("关闭，不保存")
+        self.cancelButton.setText("留下")
+        self.setMinimumWidth(420)
+
+
 # ============================================================ 对比对话框
 
 _DIALOG_HOLDER = None
@@ -1158,6 +1193,8 @@ class FluentBeautifier(FluentWindow):
         self._active_doc = -1
         self._switching = False         # 切页/增删标签时屏蔽 currentChanged 重入
         self._no_persist = False        # 自检/冒烟时不写会话与设置
+        self._no_confirm = False        # 自检/冒烟时不弹「关闭会丢内容」的确认
+        self._report_input = None       # 生成当前修复报告时的输入文本，用于判断该不该清掉
         self._recent: list[str] = []
         self._query_history: list[str] = []
         self._query_model: QStringListModel | None = None
@@ -1502,6 +1539,7 @@ class FluentBeautifier(FluentWindow):
             if widget is not None:
                 widget.deleteLater()
         self.report_card.hide()
+        self._report_input = None
         if hasattr(self, "editor_in"):
             self.editor_in.mark_issue_lines([])
 
@@ -1515,13 +1553,23 @@ class FluentBeautifier(FluentWindow):
         if not issues:
             self.report_meta.setText("")
             self.report_card.hide()
+            self._report_input = None
             return
 
-        fixed = sum(1 for i in issues if i.fixed)
-        if repaired and fixed == len(issues):
-            self.report_meta.setText(f"共 {len(issues)} 处 · 已全部修复")
-        else:
-            self.report_meta.setText(f"共 {len(issues)} 处 · {fixed} 处已修复，{len(issues) - fixed} 处需手工处理")
+        # 重复键是「已自动处理、但请确认」，不能和「需要手工修」混在一个数字里，
+        # 否则会出现「0 处已修复，N 处需手工处理」——实际数据已经自动改好了。
+        real = [i for i in issues if i.kind != "重复键"]
+        dup_count = len(issues) - len(real)
+        fixed = sum(1 for i in real if i.fixed)
+        parts = []
+        if real:
+            if repaired and fixed == len(real):
+                parts.append(f"{len(real)} 处问题已全部修复")
+            else:
+                parts.append(f"{len(real)} 处问题 · {fixed} 处已修复，{len(real) - fixed} 处需手工处理")
+        if dup_count:
+            parts.append(f"{dup_count} 处重复键已保留最后一个")
+        self.report_meta.setText(" · ".join(parts))
 
         for issue in issues:
             row = IssueRow(issue, self.report_host)
@@ -1529,6 +1577,7 @@ class FluentBeautifier(FluentWindow):
             self.report_layout.insertWidget(self.report_layout.count() - 1, row)
         self.report_scroll.setFixedHeight(min(132, 12 + 32 * len(issues)))
         self.report_card.show()
+        self._report_input = self.editor_in.toPlainText()
 
     def _jump_issue(self, index: int) -> None:
         self.editor_in.jump_to_line(index)
@@ -1587,8 +1636,8 @@ class FluentBeautifier(FluentWindow):
         self.btn_in_open.clicked.connect(self.open_file)
         self.btn_in_open.setFixedSize(30, 30)
         self.btn_in_clear = TransparentToolButton(FluentIcon.BROOM, self.card_in)
-        self.btn_in_clear.setToolTip("清空输入")
-        self.btn_in_clear.clicked.connect(lambda: self.editor_in.clear())
+        self.btn_in_clear.setToolTip("清空输入（Ctrl+Z 可撤销）")
+        self.btn_in_clear.clicked.connect(self._clear_input)
         self.btn_in_clear.setFixedSize(30, 30)
         self.in_header.addWidget(self.btn_in_open)
         self.in_header.addWidget(self.btn_in_clear)
@@ -1851,11 +1900,16 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             return
         if isinstance(exc, ParseFailure):
             self.editor_in.mark_error_line(exc.lineno)
-            self.status_label.setText(f"解析失败 · 第 {exc.lineno or '?'} 行")
-            self._toast("error", "解析失败", str(exc).split("\n")[0][:180], 4200)
+            # 原因不能只留在 toast 里：几秒后它自己消失，状态栏却只剩「第 ? 行」，
+            # 用户回头看不到任何解释
+            reason = failure_reason(exc, bool(exc.lineno))
+            where = f"第 {exc.lineno} 行 · " if exc.lineno else ""
+            self.status_label.setText(f"解析失败 · {where}{reason[:48]}")
+            self._toast("error", "解析失败", reason[:180], 4200)
         else:
-            self.status_label.setText("处理失败")
-            self._toast("error", "处理失败", str(exc)[:180], 4200)
+            reason = failure_reason(exc)
+            self.status_label.setText(f"处理失败 · {reason[:48]}")
+            self._toast("error", "处理失败", reason[:180], 4200)
 
     # ------------------------------------------------------------ 选项读取
     def _indent(self) -> str:
@@ -1882,8 +1936,12 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         self._meta_timer.start()
 
     def _refresh_input_meta(self) -> None:
-        self.card_in.meta_label.setText(self._meta_text(self.editor_in.toPlainText()))
-        if hasattr(self, "report_card") and not self.report_card.isHidden():
+        text = self.editor_in.toPlainText()
+        self.card_in.meta_label.setText(self._meta_text(text))
+        # 只在输入真的变了之后才收掉修复报告。以前只要定时器一响就清，
+        # 粘贴后立刻 Ctrl+R（修复往往 100 ms 内就回来）会把刚弹出的报告闪掉。
+        if (hasattr(self, "report_card") and not self.report_card.isHidden()
+                and text != self._report_input):
             self._clear_report()
 
     def _meta_text(self, text: str) -> str:
@@ -2036,7 +2094,7 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         """把重复键记录转成报告行，和修复问题排在一起显示。"""
         return [Issue(line=0, col=0, kind="重复键",
                       message=f"{path} 里的「{key}」出现 {count} 次，只保留了最后一个",
-                      action="需人工确认", fixed=False)
+                      action="已保留最后一个，请确认", fixed=True)
                 for path, key, count in dups]
 
     def _show_result(self, result: dict) -> None:
@@ -2093,7 +2151,8 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             self.editor_in.mark_error_line(line)
             self.editor_in.mark_issue_lines([i.line - 1 for i in issues if i.line > 0])
             self.card_out.meta_label.setText("")
-            self.status_label.setText(f"修复失败 · 第 {line} 行" if line else "修复失败")
+            where = f"第 {line} 行 · " if line else ""
+            self.status_label.setText(f"修复失败 · {where}{message[:44]}")
             self._show_report(issues, False)
             self._toast("error", "无法自动修复", message[:170], 4200)
             return
@@ -2113,12 +2172,13 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         return f"{text.count(chr(10)) + 1:,}"
 
     # ------------------------------------------------------------ 多标签
-    def _blank_doc(self, title: str | None = None) -> dict:
-        return {"title": title or self._next_title(), "path": None, "in": "", "out": "",
-                "query": "", "query_text": "", "result": None}
+    def _blank_doc(self, title: str | None = None, exclude: int | None = None) -> dict:
+        return {"title": title or self._next_title(exclude), "path": None, "in": "", "out": "",
+                "query": "", "query_text": "", "result": None, "saved_in": ""}
 
-    def _next_title(self) -> str:
-        used = {d.get("title") for d in self._docs}
+    def _next_title(self, exclude: int | None = None) -> str:
+        """exclude：准备被替换掉的那一页，别把它的标题算成「已占用」。"""
+        used = {d.get("title") for i, d in enumerate(self._docs) if i != exclude}
         n = 1
         while f"未命名 {n}" in used:
             n += 1
@@ -2218,14 +2278,40 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         self._active_doc = index
         self._apply_doc(self._docs[index])
 
+    def _doc_is_dirty(self, index: int) -> bool:
+        """这一页有没有「只在内存里」的内容：输入非空且和载入/保存时不一样。"""
+        if not (0 <= index < len(self._docs)):
+            return False
+        doc = self._capture_doc() if index == self._active_doc else self._docs[index]
+        text = doc.get("in") or ""
+        if not text.strip():
+            return False
+        return text != (doc.get("saved_in") or "")
+
+    def _confirm_discard(self, index: int) -> bool:
+        """关标签前的确认。没改动、自检/冒烟、无界面时不打扰。"""
+        if self._no_confirm or self._no_persist or len(self._docs) <= 0:
+            return True
+        if not self._doc_is_dirty(index):
+            return True
+        doc = self._docs[index] if index != self._active_doc else self._capture_doc()
+        path = doc.get("path")
+        detail = (f"来源文件：{path}　改动还没有保存回文件" if path
+                  else "建议先点右侧的保存按钮存一份 .json")
+        dlg = DiscardDialog(doc.get("title") or "未命名", detail, _dialog_parent(self))
+        return bool(dlg.exec())
+
     def _close_tab(self, index: int) -> None:
         if index < 0 or index >= len(self._docs):
             return
         if self._busy:
             self._toast("warning", "正在处理", "等当前任务结束后再关标签", 2400)
             return
+        if not self._confirm_discard(index):
+            return
         if len(self._docs) == 1:
-            self._docs[0] = self._blank_doc()
+            # exclude=0：这一页马上要被换掉，它的旧标题不该再占着「未命名 1」
+            self._docs[0] = self._blank_doc(exclude=0)
             self._apply_doc(self._docs[0])
             self._retitle(0)
             return
@@ -2442,10 +2528,14 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             self._toast("error", "查询写错了", str(exc)[:170], 4200)
         elif isinstance(exc, ParseFailure):
             self.editor_in.mark_error_line(exc.lineno)
-            self.status_label.setText(f"解析失败 · 第 {exc.lineno or '?'} 行")
-            self._toast("error", "解析失败", str(exc).splitlines()[0][:170], 4200)
+            reason = failure_reason(exc, bool(exc.lineno))
+            where = f"第 {exc.lineno} 行 · " if exc.lineno else ""
+            self.status_label.setText(f"解析失败 · {where}{reason[:48]}")
+            self._toast("error", "解析失败", reason[:170], 4200)
         else:
-            self._toast("error", "查询失败", str(exc)[:170], 4200)
+            reason = failure_reason(exc)
+            self.status_label.setText(f"查询失败 · {reason[:48]}")
+            self._toast("error", "查询失败", reason[:170], 4200)
 
     def _show_query(self, target, matches, truncated: bool, expr: str) -> None:
         self._last_obj = target
@@ -2538,6 +2628,10 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         self.editor_out.setPlainText(text)
         self.btn_view_tree.setChecked(False)
         self._tree_pending = None
+        # 右侧已经不是查询结果了，再点「仅保留命中」会把 YAML/XML 写回左侧
+        self._query_text = ""
+        self._last_result = None
+        self.query_hint.setText("支持 .key  [0]  [*]  ..key  以及 [?(@.id>1)] 过滤")
         self.card_out.meta_label.setText(
             f"{human_size(len(text.encode('utf-8')))} · {self._count_lines(text)} 行")
         self.status_label.setText(f"已转为 {kind.upper()}")
@@ -2569,6 +2663,7 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             text, enc = read_text_file(path)
             records = csv_to_records(text, infer_types=True)
         except Exception as exc:  # noqa: BLE001
+            self.status_label.setText(f"导入失败 · {str(exc).splitlines()[0][:48]}")
             self._toast("error", "导入失败", str(exc)[:160], 4200)
             return
         self.settings.setValue("open_dir", os.path.dirname(os.path.abspath(path)))
@@ -2631,6 +2726,8 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         if 0 <= self._active_doc < len(self._docs):
             self._docs[self._active_doc]["path"] = full
             self._docs[self._active_doc]["title"] = os.path.basename(path)
+            # 记下打开时的原文：关标签时据此判断「有没有改过」，没改就直接关，不烦人
+            self._docs[self._active_doc]["saved_in"] = text
         self._retitle(self._active_doc)
         self._current_path = full
         self.settings.setValue("open_dir", os.path.dirname(full))
@@ -2744,13 +2841,28 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             message="正在导出 CSV…",
         )
 
+    def _clear_input(self) -> None:
+        """只清左侧输入。用全选+删除，保留撤销栈；不用 editor.clear()。"""
+        if self._busy:
+            return
+        if not self.editor_in.toPlainText():
+            return
+        self._replace_input("")
+        self.card_in.meta_label.setText("空")
+        self.status_label.setText("已清空输入 · Ctrl+Z 可撤销")
+
     def clear_all(self):
         if self._busy:
             return
-        self.editor_in.clear()
+        if not self.editor_in.toPlainText() and not self._output_text:
+            self._toast("warning", "已经是空的", "", 1400)
+            return
+        # 走「全选 + 删除」而不是 editor.clear()：后者会清掉撤销栈，误点之后内容就没了
+        self._replace_input("")
         self.editor_out.clear()
         self._output_text = ""
         self._last_obj = None
+        self._last_result = None
         self._tree_pending = None
         self._query_text = ""
         self.tree_out.clear()
@@ -2761,7 +2873,7 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         self.card_in.meta_label.setText("空")
         self.card_out.meta_label.setText("")
         self.status_label.setText("等待输入 · 支持拖入文件")
-        self._toast("success", "已清空", "", 1400)
+        self._toast("success", "已清空", "Ctrl+Z 可以撤回", 2000)
 
     # ------------------------------------------------------------ 查找
     def _on_find_text(self, text: str) -> None:
@@ -2894,6 +3006,7 @@ def selftest() -> int:
     qf.setTheme(Theme.DARK)
     win = FluentBeautifier()
     win._no_persist = True
+    win._no_confirm = True       # 自检会反复关标签，别弹确认
     try:
         win.editor_in.setPlainText(SAMPLE)
         result = run_pipeline(SAMPLE, indent="4", dedupe=False)
@@ -3236,6 +3349,43 @@ def selftest() -> int:
         QApplication.processEvents()
         assert cmenu.isVisible(), "转换菜单弹不出来"
         cmenu.hide()
+
+        # ㉝ 键名带点：去重/隐藏空值/字段筛选以前按「.」拼路径再拆，回写时必 KeyError
+        dotted = {"a.b": {"data": [{"id": 1, "v": None}, {"id": 1, "v": None}]}}
+        dotted_dedup, removed_dot = dedup_records(dotted, keys=["id"])
+        assert removed_dot == 1 and len(dotted_dedup["a.b"]["data"]) == 1, dotted_dedup
+        dotted_hidden, _ = transform_obj(dotted, hide_empty=True)
+        assert dotted_hidden["a.b"]["data"][0] == {"id": 1}, dotted_hidden
+        assert summarize(dotted)["path"] == "$['a.b'].data", summarize(dotted)["path"]
+
+        # ㉞ 尾逗号修好了也要在 repairs 里留痕，否则命令行/界面会说「无需修复」
+        _dot_obj, dot_info = parse_lenient('{"a":1,}')
+        assert any("尾逗号" in r for r in dot_info.repairs), dot_info.repairs
+
+        # ㉟ 单等号、步长 0 必须报错：以前静默 0 命中 / 把 0 当步长 1 返回全文
+        for bad_expr, word in (("$.a[?(@.id=1)]", "=="), ("$.a[::0]", "步长")):
+            try:
+                path_find({}, bad_expr)
+            except PathSyntaxError as exc:
+                assert word in str(exc), str(exc)
+            else:
+                raise AssertionError(f"{bad_expr} 没有报错")
+
+        # ㊱ 超过 4300 位的整数是合法 JSON，不能被 Python 的内部上限判成解析失败
+        huge = parse_lenient('{"n":' + "9" * 5000 + "}")[0]
+        assert len(str(huge["n"])) == 5000, len(str(huge["n"]))
+
+        # ㊲ 重复键报告不能写成「0 处已修复，N 处需手工处理」——数据其实已自动保留末条
+        win._show_report(win._dup_issues([("data", "id", 2)]), False)
+        assert "保留最后一个" in win.report_meta.text(), win.report_meta.text()
+        assert "需手工处理" not in win.report_meta.text(), win.report_meta.text()
+        win._clear_report()
+
+        # ㊳ 关掉唯一的标签后，新页标题要回到「未命名 1」，不能跳到「未命名 2」
+        while len(win._docs) > 1:
+            win._close_tab(len(win._docs) - 1)
+        win._close_tab(0)
+        assert win.tab_bar.tabText(0) == "未命名 1", win.tab_bar.tabText(0)
         return 0
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"selftest failed: {exc}\n")
@@ -3329,6 +3479,7 @@ def main() -> int:
     if headless:
         # 真实平台下建一次窗口再关掉，不映射到桌面，用于验证打包产物
         win._no_persist = True
+        win._no_confirm = True
         win.setAttribute(Qt.WA_DontShowOnScreen, True)
         win.show()
         app.processEvents()

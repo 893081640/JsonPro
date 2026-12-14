@@ -48,6 +48,15 @@ DUP_SCAN_LIMIT = 50_000
 SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "JsonBeautifier")
 SETTINGS_FILE = os.path.join(SETTINGS_DIR, "settings.json")
 
+# Python 3.11 起默认拒绝转换超过 4300 位的整数，合法 JSON 里的大数（雪花 ID 拼接、
+# 高精度小数）会被判成「解析失败」并抛出 set_int_max_str_digits 这种内部错误。
+# 放到 10 万位：足够容纳真实数据，仍挡得住明显的超长攻击串。
+if hasattr(sys, "set_int_max_str_digits"):
+    try:
+        sys.set_int_max_str_digits(100_000)
+    except (ValueError, AttributeError):      # pragma: no cover - 老解释器/被禁用
+        pass
+
 # ---------------------------------------------------------------- 文本清洗与修复
 
 def clean_text(text: str) -> str:
@@ -298,7 +307,11 @@ def parse_lenient(text: str, repair: bool = True, unwrap: bool = True) -> tuple[
 
 
 def _parse_with_repair(raw: str, repair: bool, info: ParseInfo) -> tuple[object, ParseInfo]:
-    """对单层文本做解析；失败后按「尾逗号 → 裸键 → 补括号 → 叠加」顺序尝试。"""
+    """对单层文本做解析；失败后按「尾逗号 → 裸键 → 补括号 → 叠加」顺序尝试。
+
+    修成功的每一步都记进 info.repairs：只写在失败分支里的话，
+    {a:1,} 这种两处问题的输入只会报「补了引号」，用户看不到尾逗号也被改了。
+    """
     try:
         return json.loads(raw), info
     except json.JSONDecodeError as exc:
@@ -306,39 +319,49 @@ def _parse_with_repair(raw: str, repair: bool, info: ParseInfo) -> tuple[object,
             raise ParseFailure(_format_json_error(exc), exc.lineno, exc.colno) from exc
         original_error = exc
 
+    pending: list[str] = []
     work, changed = remove_trailing_commas(raw)
     if changed:
+        pending.append("已删除多余的尾逗号")
         try:
-            return json.loads(work), info
+            obj = json.loads(work)
         except json.JSONDecodeError:
             pass
-        info.repairs.append("已删除多余的尾逗号")
+        else:
+            info.repairs.extend(pending)
+            return obj, info
 
     work2, changed2 = quote_bare_keys(work)
     if changed2:
+        pending.append("已给未加引号的键补上双引号")
         try:
             obj = json.loads(work2)
-            info.repairs.append("已给未加引号的键补上双引号")
-            return obj, info
         except json.JSONDecodeError:
             pass
+        else:
+            info.repairs.extend(pending)
+            return obj, info
 
     work3, changed3 = balance_brackets(work)
     if changed3:
+        pending.append(f"原文缺少 {len(work3) - len(work)} 个结尾符号，已自动补齐")
         try:
             obj = json.loads(work3)
-            info.repairs.append(f"原文缺少 {len(work3) - len(work)} 个结尾符号，已自动补齐")
-            return obj, info
         except json.JSONDecodeError:
             pass
+        else:
+            info.repairs.extend(pending)
+            return obj, info
 
     work4, _ = balance_brackets(work2)
     try:
         obj = json.loads(work4)
-        info.repairs.append("已叠加多种修复后解析成功")
-        return obj, info
     except json.JSONDecodeError:
         pass
+    else:
+        pending.append("已叠加多种修复后解析成功")
+        info.repairs.extend(pending)
+        return obj, info
 
     raise ParseFailure(_format_json_error(original_error),
                        original_error.lineno, original_error.colno) from original_error
@@ -464,45 +487,64 @@ def parse_indent(value: str) -> int | str:
     return "\t" if str(value) == "Tab" else int(value)
 
 
-def _find_record_list(obj: object) -> tuple[list | None, str]:
+def _find_record_list(obj: object) -> tuple[list | None, tuple[str, ...]]:
     """
     找出最像「记录集」的数组：优先常见键名，其次取最大的对象数组；
     向下钻 2 层，兼容 {"ifResultInfo": {"data": [...]}} 这类包裹。
+
+    路径以「键的元组」返回，不用 a.b.c 字符串：键名本身带点（{"user.name": …}）
+    时，拼成字符串再按点拆开会把路径拆错，回写时必然 KeyError。
     """
     preferred = ("data", "rows", "list", "items", "records", "result", "results")
     if isinstance(obj, list):
-        return obj, ""
+        return obj, ()
 
-    candidates: list[tuple[int, int, str, list]] = []
+    candidates: list[tuple[int, int, tuple[str, ...], list]] = []
 
-    def walk(node: object, path: str, depth: int) -> None:
+    def walk(node: object, path: tuple[str, ...], depth: int) -> None:
         if not isinstance(node, dict) or depth < 0:
             return
         for key, value in node.items():
             if isinstance(value, list) and any(isinstance(x, dict) for x in value):
                 score = 2 if key.lower() in preferred else 1
-                candidates.append((score, len(value), path + key, value))
+                candidates.append((score, len(value), path + (key,), value))
             elif isinstance(value, dict):
-                walk(value, path + key + ".", depth - 1)
+                walk(value, path + (key,), depth - 1)
 
-    walk(obj, "", 2)
+    walk(obj, (), 2)
     if not candidates:
-        return None, ""
+        return None, ()
     best = max(candidates, key=lambda item: (item[0], item[1]))
     return best[3], best[2]
 
 
-def _copy_along_path(obj: object, path: str) -> object:
+def _path_label(path: tuple[str, ...]) -> str:
+    """路径元组 → 给人看的 a.b.c；键名自带点时切成 $['a.b'] 形式，避免和层级混淆。"""
+    if not path:
+        return ""
+    if all("." not in key for key in path):
+        return ".".join(path)
+    out = "$"
+    for key in path:
+        if "." not in key:
+            out += "." + key
+        elif "'" in key:
+            out += f'["{key}"]'
+        else:
+            out += f"['{key}']"
+    return out
+
+
+def _copy_along_path(obj: object, path: tuple[str, ...]) -> object:
     """
-    只复制 a.b.c 沿途的字典，其余分支沿用原对象（后续只读）。
+    只复制路径沿途的字典，其余分支沿用原对象（后续只读）。
     替代 deepcopy：2 万条记录时 107 ms → 0.1 ms 量级。
     """
     if not path or not isinstance(obj, dict):
         return obj
     root = dict(obj)
     node = root
-    keys = path.split(".")
-    for key in keys[:-1]:
+    for key in path[:-1]:
         child = node.get(key)
         if not isinstance(child, dict):
             return root
@@ -512,15 +554,14 @@ def _copy_along_path(obj: object, path: str) -> object:
     return root
 
 
-def _set_by_path(obj: object, path: str, value: object) -> object:
-    """按 a.b.c 路径回写，用于去重后替换原数组。"""
+def _set_by_path(obj: object, path: tuple[str, ...], value: object) -> object:
+    """按路径回写，用于去重/字段处理后替换原数组。"""
     if not path:
         return value
     node = obj
-    keys = path.split(".")
-    for key in keys[:-1]:
+    for key in path[:-1]:
         node = node[key]
-    node[keys[-1]] = value
+    node[path[-1]] = value
     return obj
 
 
@@ -544,7 +585,7 @@ def summarize(obj: object, keys: list[str] | None = None, count_dups: bool = Tru
     记录数超过 DUP_SCAN_LIMIT 时同样跳过，dups 返回 None，界面显示「—」。
     返回字典，界面用它渲染统计卡片，命令行用它打印一行。
     """
-    records, path = _find_record_list(obj)
+    records, path_keys = _find_record_list(obj)
     if records is None:
         if isinstance(obj, dict):
             return {"path": "", "count": 0, "fields": len(obj), "dups": 0, "ids": [],
@@ -555,6 +596,7 @@ def summarize(obj: object, keys: list[str] | None = None, count_dups: bool = Tru
         return {"path": "", "count": 0, "fields": 0, "dups": 0, "ids": [],
                 "label": f"标量 · {type(obj).__name__}"}
 
+    path = _path_label(path_keys)
     fields = collect_fields(records)
     dups: int | None
     if not count_dups:
@@ -618,7 +660,7 @@ def dedup_records(obj: object, keys: list[str] | None = None,
       keep：first 保留首次出现，last 保留最后一次出现
     返回 (新对象, 去掉的条数)。
     """
-    records, path = _find_record_list(obj)
+    records, path_keys = _find_record_list(obj)
     if records is None:
         return obj, 0
 
@@ -649,7 +691,7 @@ def dedup_records(obj: object, keys: list[str] | None = None,
         return obj, 0
     if isinstance(obj, list):
         return unique, removed
-    return _set_by_path(_copy_along_path(obj, path), path, unique), removed
+    return _set_by_path(_copy_along_path(obj, path_keys), path_keys, unique), removed
 
 
 def transform_obj(obj: object, hide_empty: bool = False,
@@ -669,7 +711,7 @@ def transform_obj(obj: object, hide_empty: bool = False,
         return obj, 0
 
     removed = 0
-    records, path = _find_record_list(obj)
+    records, path_keys = _find_record_list(obj)
     if records is None:
         # 没有记录集时把顶层对象当一条记录处理：否则勾了「隐藏空值」完全没反应，
         # 用户只会以为开关坏了（{"a":null} 这种配置型数据很常见）
@@ -710,7 +752,7 @@ def transform_obj(obj: object, hide_empty: bool = False,
 
     if isinstance(obj, list):
         return new_records, removed
-    return _set_by_path(_copy_along_path(obj, path), path, new_records), removed
+    return _set_by_path(_copy_along_path(obj, path_keys), path_keys, new_records), removed
 
 
 def export_csv(obj: object, path: str, fields: list[str] | None = None) -> tuple[int, int]:
@@ -962,6 +1004,38 @@ def _prepare_stdio() -> None:
             pass
 
 
+def _parse_for_cli(text: str, repair: bool) -> tuple[object, ParseInfo]:
+    """
+    命令行解析：先用宽松解析，救不回来再交给诊断式修复。
+
+    界面的「修复」按钮走 diagnose_and_repair（单引号、注释、多余括号都能修），
+    命令行过去只走 parse_lenient，同一份文件两边结论不一样，用户只会以为命令行有 bug。
+    """
+    try:
+        return parse_lenient(text, repair=repair)
+    except ParseFailure as exc:
+        if not repair:
+            raise
+        try:
+            from json_repair import diagnose_and_repair
+        except ImportError:                  # pragma: no cover - 单文件裁剪时可缺
+            raise exc from None
+        fixed = diagnose_and_repair(text)
+        if not fixed.get("ok"):
+            raise exc from None
+        info = ParseInfo(layers=fixed.get("layers") or 0,
+                         root_type=type(fixed.get("obj")).__name__)
+        issues = fixed.get("issues") or []
+        kinds: list[str] = []
+        for issue in issues:
+            if issue.kind not in kinds:
+                kinds.append(issue.kind)
+        if kinds:
+            info.repairs.append(f"按诊断结果修复 {len(issues)} 处（{'、'.join(kinds)}）")
+        info.duplicates = find_duplicate_keys(text)
+        return fixed.get("obj"), info
+
+
 def run_cli(argv: list[str]) -> int:
     """批处理入口：多文件、stdin、通配符、目录输出、去重、查询、对比、CSV 导出。"""
     _prepare_stdio()
@@ -1018,6 +1092,7 @@ def run_cli(argv: list[str]) -> int:
     dedup_keys = [k.strip() for k in re.split(r"[,，\s]+", args.dedup_key) if k.strip()] or None
     keep_fields = [k.strip() for k in re.split(r"[,，\s]+", args.fields) if k.strip()] or None
     failed = 0
+    used_targets: set[str] = set()          # 本轮已写出的路径，用于给重名文件加序号
 
     for src in args.inputs:
         try:
@@ -1025,7 +1100,7 @@ def run_cli(argv: list[str]) -> int:
                 text, enc = stdin_text or "", "utf-8"
             else:
                 text, enc = read_text_file(src)
-            obj, info = parse_lenient(text, repair=not args.no_repair)
+            obj, info = _parse_for_cli(text, repair=not args.no_repair)
             removed = 0
             if args.dedup:
                 obj, removed = dedup_records(obj, keys=dedup_keys, keep=args.dedup_keep)
@@ -1068,8 +1143,20 @@ def run_cli(argv: list[str]) -> int:
             print(f"[OK] {src} · {summary['label']} · {notes}{extra}{query_note}")
 
             target = None
+            renamed = ""
             if out_dir and src != "<stdin>":
-                target = os.path.join(out_dir, os.path.splitext(os.path.basename(src))[0] + "_格式化.json")
+                stem = os.path.splitext(os.path.basename(src))[0]
+                # 不同目录下的同名文件会拼出同一个 xxx_格式化.json。以前直接覆盖，
+                # 前一个结果无声消失；现在先到先得，后来的加序号。
+                candidate = os.path.join(out_dir, stem + "_格式化.json")
+                n = 2
+                while os.path.normcase(os.path.abspath(candidate)) in used_targets:
+                    candidate = os.path.join(out_dir, f"{stem}_{n}_格式化.json")
+                    n += 1
+                if n > 2:
+                    renamed = "（与前面的输入重名，已改名，未覆盖）"
+                target = candidate
+                used_targets.add(os.path.normcase(os.path.abspath(target)))
             elif args.output:
                 target = args.output
 
@@ -1077,7 +1164,7 @@ def run_cli(argv: list[str]) -> int:
                 if target:
                     with io.open(target, "w", encoding="utf-8") as f:
                         f.write(content)
-                    print(f"     -> {target}")
+                    print(f"     -> {target}{renamed}")
                 else:
                     print(content)
                 if args.csv and not args.query:

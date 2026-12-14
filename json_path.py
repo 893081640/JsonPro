@@ -181,6 +181,12 @@ def _parse_condition(text: str) -> tuple:
         if idx >= 0:
             left, right = text[:idx].strip(), text[idx + len(op):].strip()
             return ("cmp", _parse_field_path(left), op, _parse_literal(right), negated)
+
+    # 单等号：?(@.id=1) 看着像比较，实际会被当成「字段名叫 id=1」的存在性判断，
+    # 结果是静默 0 命中。这里直接报错，别让用户以为数据不对。
+    if _find_op(text, "=") >= 0:
+        raise PathSyntaxError(
+            "比较要用两个等号 ==，例如 ?(@.id == 1)；单个 = 会被当成字段名的一部分")
     return ("exists", _parse_field_path(text), negated)
 
 
@@ -270,6 +276,9 @@ def _parse_bracket(body: str) -> tuple:
             raise PathSyntaxError(f"切片里必须是整数：{body}") from None
         while len(nums) < 3:
             nums.append(None)
+        if nums[2] == 0:
+            # 以前 step or 1 会把 0 悄悄当成 1，返回整段，用户以为切片没生效
+            raise PathSyntaxError("切片步长不能是 0；[::2] 是隔一个取一个，[::-1] 是倒序")
         return ("slice", nums[0], nums[1], nums[2])
 
     try:
