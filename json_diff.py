@@ -14,6 +14,7 @@ JSON 结构化比对引擎
 from __future__ import annotations
 
 import difflib
+import re
 from dataclasses import dataclass
 
 from json_path import format_index, format_key
@@ -187,6 +188,34 @@ def to_text(changes: list[Change], truncated: bool = False) -> str:
     if not lines:
         lines.append("两边完全一致")
     return "\n".join(lines)
+
+
+_ALIGN_BRACKET = re.compile(r"\[([^\[\]]+?)=([^\[\]]*)\]")
+_NUM_LITERAL = re.compile(r"^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")
+
+
+def to_query_path(path: str) -> str:
+    """
+    对比报告里的对齐写法 → 查询栏能直接用的 JSONPath。
+
+    按主键对齐时报告写的是 `$.data[id=2].v`，这是对比模块自己的标记，
+    粘回查询栏会被当成字段名、静默 0 命中。转成 `$.data[?(@.id==2)].v`：
+    数字 / true / false / null 原样，其余按字符串加引号。
+    文本模式的「第 N 行」原样返回。
+    """
+    def repl(match: re.Match) -> str:
+        raw = match.group(1)
+        if "?(" in raw:                     # 已经是过滤表达式，别再套一层
+            return match.group(0)
+        key = raw.strip()
+        value = re.sub(r"#\d+$", "", match.group(2).strip())   # 去掉重复主键的序号后缀
+        if _NUM_LITERAL.match(value) or value in ("true", "false", "null"):
+            literal = value
+        else:
+            literal = "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        return f"[?(@.{key}=={literal})]"
+
+    return _ALIGN_BRACKET.sub(repl, path)
 
 
 def text_diff(a: str, b: str, limit: int = DEFAULT_MAX_CHANGES) -> tuple[list[Change], bool]:

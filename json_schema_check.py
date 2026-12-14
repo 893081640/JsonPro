@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 
 from json_path import format_index, format_key
 
@@ -37,6 +38,23 @@ def _format_path(parts) -> str:
     return path
 
 
+_REQUIRED_MISSING = re.compile(r"^'(.+?)' is a required property")
+
+
+def _error_path(error) -> str:
+    """
+    违规位置。required 的 absolute_path 指向父对象（常常就是 $），
+    只说「缺少必填字段」却不说是哪个字段，用户还得从 message 里自己抠；
+    这里把缺失的键补进路径：$.missing。
+    """
+    path = _format_path(error.absolute_path)
+    if error.validator == "required":
+        match = _REQUIRED_MISSING.match(error.message or "")
+        if match:
+            path += format_key(match.group(1))
+    return path
+
+
 def check(obj: object, schema: dict, limit: int = MAX_ERRORS) -> tuple[list[tuple[str, str]], bool]:
     """
     校验对象，返回 ([(路径, 说明)], 是否截断)。
@@ -56,7 +74,7 @@ def check(obj: object, schema: dict, limit: int = MAX_ERRORS) -> tuple[list[tupl
     validator = Draft202012Validator(schema)
     found: list[tuple[str, str]] = []
     for error in validator.iter_errors(obj):
-        found.append((_format_path(error.absolute_path), error.message))
+        found.append((_error_path(error), error.message))
         if len(found) >= limit:
             return found, True
     found.sort(key=lambda item: item[0])

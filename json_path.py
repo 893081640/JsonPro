@@ -10,7 +10,7 @@ JSONPath 查询引擎（精简实现，零第三方依赖）
     .*  /  [*]              通配：对象所有值、数组所有元素
     ..key  /  ..*           递归下降
     [?(@.id == 1)]          过滤：== != > < >= <=，支持 && / ||
-    [?(@.name)]             只判断字段是否存在
+    [?(@.name)]             字段是否存在（值为 null / [] / "" 也算存在）
     [?(!@.name)]            字段不存在 / 为空
 
 刻意不支持：脚本表达式、函数调用、`$..` 之外的正则——这些用 Python 直接处理更省事，
@@ -121,11 +121,50 @@ def _split_top(text: str, sep: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f",
+            "v": "\v", "0": "\0", "/": "/", "\\": "\\", '"': '"', "'": "'"}
+
+
+def _unescape(inner: str) -> str:
+    """
+    解码引号里的反斜杠转义。
+
+    以前是 `re.sub(r"\\\\(.)", r"\\1", ...)`，只把 \\n 变成字母 n，
+    键名里真有换行时（["a\\nb"]）永远匹配不上，用户只能手打一个真换行。
+    现在按 JSON 规则解码；不认识的转义保留原文（Windows 路径里的 \\d 别被吃掉）。
+    """
+    if "\\" not in inner:
+        return inner
+    out: list[str] = []
+    i, n = 0, len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            raise PathSyntaxError("字符串末尾有多余的反斜杠")
+        esc = inner[i]
+        i += 1
+        if esc == "u":
+            hex4 = inner[i:i + 4]
+            if len(hex4) < 4 or any(c not in "0123456789abcdefABCDEF" for c in hex4):
+                raise PathSyntaxError("\\u 后面要跟 4 位十六进制，例如 \\u4e2d")
+            out.append(chr(int(hex4, 16)))
+            i += 4
+        elif esc in _ESCAPES:
+            out.append(_ESCAPES[esc])
+        else:
+            out.append("\\" + esc)
+    return "".join(out)
+
+
 def _parse_literal(text: str) -> object:
     text = text.strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
-        inner = text[1:-1]
-        return re.sub(r"\\(.)", r"\1", inner)
+        return _unescape(text[1:-1])
     if text == "true":
         return True
     if text == "false":
@@ -248,22 +287,26 @@ def _parse_bracket(body: str) -> tuple:
     if body[0] in "'\"":
         keys, i = [], 0
         while i < len(body):
-            if body[i] in "'\"":
-                quote, j = body[i], i + 1
-                buf = []
-                while j < len(body) and body[j] != quote:
-                    if body[j] == "\\" and j + 1 < len(body):
-                        buf.append(body[j + 1])
-                        j += 2
-                        continue
-                    buf.append(body[j])
-                    j += 1
-                keys.append("".join(buf))
-                i = j + 1
-                while i < len(body) and body[i] in " ,":
+            if body[i] not in "'\"":
+                if body[i] in " ,":
                     i += 1
-            else:
+                    continue
                 raise PathSyntaxError(f"方括号里混了不认识的内容：{body}")
+            quote, j = body[i], i + 1
+            buf = []
+            while j < len(body) and body[j] != quote:
+                if body[j] == "\\" and j + 1 < len(body):
+                    buf.append(body[j:j + 2])   # 成对留下，交给 _unescape 统一解码
+                    j += 2
+                    continue
+                buf.append(body[j])
+                j += 1
+            if j >= len(body):
+                raise PathSyntaxError(f"键名的引号没有闭合：{body}")
+            keys.append(_unescape("".join(buf)))
+            i = j + 1
+            while i < len(body) and body[i] in " ,":
+                i += 1
         return ("keys", keys)
 
     if ":" in body:
@@ -436,17 +479,13 @@ def _match_filter(node: object, spec: list[list[tuple]]) -> bool:
     return False
 
 
-def _is_blank(value: object) -> bool:
-    """空串、null、空数组、空对象都算「空」——用户写 ?(@.memo) 想要的是「有内容」。"""
-    return value is None or value == "" or value == [] or value == {}
-
-
 def _match_condition(node: object, cond: tuple) -> bool:
     if cond[0] == "exists":
         _, keys, negated = cond
-        found, value = _attr(node, keys)
-        hit = found and not _is_blank(value)
-        return (not hit) if negated else hit
+        found, _value = _attr(node, keys)
+        # 存在性只看「有没有这个键」。以前把空数组/空串/null 也算不存在，
+        # 导致 ?(@.tags) 漏掉 tags: [] 的记录，跟语法说明对不上。
+        return (not found) if negated else found
     _, keys, op, right, negated = cond
     found, left = _attr(node, keys)
     if not found:

@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -36,6 +37,8 @@ EXPAND_BUDGET = 3000
 ROLE_VALUE = Qt.UserRole
 ROLE_PATH = Qt.UserRole + 1
 ROLE_LOADED = Qt.UserRole + 2
+# 尾部「还有 N 项」占位行：存下一批的起始下标，双击/右键才继续渲染
+ROLE_MORE = Qt.UserRole + 3
 
 # PySide6 各版本对枚举的暴露方式不一致，两种写法都兼容一下
 try:                                    # 老版本：枚举成员直接挂在类上
@@ -111,7 +114,8 @@ class JsonTreePanel(QWidget):
         self.tree.customContextMenuRequested.connect(self._on_context_menu)
 
         self.hint = CaptionLabel("", self)
-        self.hint.setTextColor(QColor(138, 138, 138), QColor(150, 150, 150))
+        # 深色下 150 灰压在 #26262a 上只有 3.9:1，提示字容易看不清
+        self.hint.setTextColor(QColor(110, 110, 110), QColor(180, 180, 185))
 
         lay.addLayout(bar)
         lay.addWidget(self.tree, 1)
@@ -234,30 +238,71 @@ class JsonTreePanel(QWidget):
             entries = list(value.items())
             for key, sub in entries[:CHILD_LIMIT]:
                 item.addChild(self._make_item(str(key), sub, path + format_key(str(key))))
-            rest = len(entries) - CHILD_LIMIT
         else:
             total = len(value)
             for idx in range(min(total, CHILD_LIMIT)):
                 item.addChild(self._make_item(f"[{idx}]", value[idx], path + format_index(idx)))
-            rest = total - CHILD_LIMIT
-        if rest > 0:
-            more = QTreeWidgetItem([f"… 还有 {rest:,} 项未显示", "", ""])
-            more.setForeground(0, QColor(138, 138, 138))
-            more.setFlags(Qt.ItemIsEnabled)
-            item.addChild(more)
+        self._add_more(item, value, path, min(CHILD_LIMIT, len(value)))
         item.setChildIndicatorPolicy(HIDE_INDICATOR)
+
+    def _add_more(self, parent: QTreeWidgetItem, value: object, path: str, start: int) -> None:
+        """在尾部挂「还有 N 项」占位行，双击或右键可继续加载。"""
+        rest = len(value) - start
+        if rest <= 0:
+            return
+        more = QTreeWidgetItem([f"… 还有 {rest:,} 项未显示（双击加载下一批）", "", ""])
+        more.setForeground(0, QColor(150, 150, 150))
+        more.setFlags(Qt.ItemIsEnabled)      # 可选中、可双击，但不让改名
+        more.setData(0, ROLE_MORE, start)
+        more.setData(0, ROLE_VALUE, value)   # 只存引用，不复制容器
+        more.setData(0, ROLE_PATH, path)
+        more.setToolTip(0, "双击加载下一批；右键可一次加载全部剩余")
+        parent.addChild(more)
+
+    def load_more(self, more: QTreeWidgetItem, all_rest: bool = False) -> int:
+        """把「还有 N 项」换成下一批真实子项，返回本次加载条数。"""
+        value = more.data(0, ROLE_VALUE)
+        parent = more.parent()
+        start = more.data(0, ROLE_MORE)
+        if parent is None or not isinstance(value, (dict, list)) or start is None:
+            return 0
+        path = more.data(0, ROLE_PATH) or "$"
+        total = len(value)
+        end = total if all_rest else min(total, start + CHILD_LIMIT)
+        self.tree.setUpdatesEnabled(False)
+        try:
+            parent.removeChild(more)
+            if isinstance(value, dict):
+                for key, sub in itertools.islice(value.items(), start, end):
+                    parent.addChild(self._make_item(str(key), sub, path + format_key(str(key))))
+            else:
+                for idx in range(start, end):
+                    parent.addChild(self._make_item(f"[{idx}]", value[idx], path + format_index(idx)))
+            self._add_more(parent, value, path, end)
+        finally:
+            self.tree.setUpdatesEnabled(True)
+        if all_rest or end >= total:
+            self.hint.setText(f"已全部加载（共 {total:,} 项）")
+        else:
+            self.hint.setText(f"又加载 {end - start:,} 项，还有 {total - end:,} 项")
+        return end - start
 
     def _expand_from(self, parent: QTreeWidgetItem, level: int, depth: int) -> None:
         if level >= depth:
             return
         for idx in range(parent.childCount()):
             child = parent.child(idx)
+            if child.data(0, ROLE_MORE) is not None:
+                continue                     # 占位行不算一层，别白耗预算
             value = child.data(0, ROLE_VALUE)
             if isinstance(value, (dict, list)) and value:
                 child.setExpanded(True)
                 self._expand_from(child, level + 1, depth)
 
     def _on_double_click(self, item: QTreeWidgetItem, _column: int) -> None:
+        if item.data(0, ROLE_MORE) is not None:
+            self.load_more(item)             # 「还有 N 项」行：双击继续加载
+            return
         path = item.data(0, ROLE_PATH)
         if path:
             self.pathClicked.emit(path)
@@ -266,6 +311,16 @@ class JsonTreePanel(QWidget):
     def _on_context_menu(self, pos) -> None:
         item = self.tree.itemAt(pos)
         if item is None:
+            return
+        if item.data(0, ROLE_MORE) is not None:
+            menu = QMenu(self)
+            act_next = menu.addAction(f"加载下一批（{CHILD_LIMIT:,} 项）")
+            act_all = menu.addAction("加载全部剩余")
+            chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
+            if chosen is act_next:
+                self.load_more(item)
+            elif chosen is act_all:
+                self.load_more(item, all_rest=True)
             return
         path = item.data(0, ROLE_PATH) or "$"
         value = item.data(0, ROLE_VALUE)
@@ -322,6 +377,8 @@ class JsonTreePanel(QWidget):
             if budget[0] <= 0:
                 return
             child = item.child(idx)
+            if child.data(0, ROLE_MORE) is not None:
+                continue
             value = child.data(0, ROLE_VALUE)
             if isinstance(value, (dict, list)) and value:
                 self._expand_node(child, depth - 1, budget)

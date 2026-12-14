@@ -122,16 +122,6 @@ class _DupDict(dict):
     __slots__ = ("dups",)
 
 
-def _dup_hook(pairs):
-    d = _DupDict()
-    d.dups = {}
-    for key, value in pairs:
-        if key in d:
-            d.dups[key] = d.dups.get(key, 1) + 1
-        d[key] = value
-    return d
-
-
 def _path_join(path: str, key: str) -> str:
     """键名是合法标识符时用 .key，否则用 ["带空格的名"]，与查询栏语法保持一致。"""
     if key and (key[0].isalpha() or key[0] == "_") and all(
@@ -140,25 +130,42 @@ def _path_join(path: str, key: str) -> str:
     return f"{path}[{json.dumps(key, ensure_ascii=False)}]"
 
 
-def _walk_dups(node, path: str, out: list, limit: int) -> bool:
-    """广度/深度混合的显式栈遍历：递归版在 1000 层左右会栈溢出，把格式化也带崩。"""
-    stack = [(node, path)]
+def _walk_dups(node, out: list, limit: int, wanted: set[int]) -> None:
+    """
+    只走到「确实有重复键」的那些字典，路径也在命中处才拼。
+
+    以前每个节点都拼一次 a.b[0] 字符串，15 MB / 20 万条要 1.7 秒，
+    而其中绝大多数文件根本没有重复键——纯属白跑。现在解析时用 hook 记下
+    哪些字典有重复（wanted 是它们的 id），无重复直接返回；有重复也只遍历
+    到找齐为止。深度优先顺序与旧实现一致，报告里第一条仍是最靠前的那个。
+    """
+    stack = [(node, ())]
     while stack:
-        current, current_path = stack.pop()
-        if len(out) >= limit:
-            return True
+        current, path = stack.pop()
         if isinstance(current, _DupDict):
-            for key, count in current.dups.items():
-                out.append((current_path, key, count))
-                if len(out) >= limit:
-                    return True
+            dups = current.dups
+            if dups and id(current) in wanted:
+                wanted.discard(id(current))
+                for key, count in dups.items():
+                    out.append((_format_dup_path(path), key, count))
+                    if len(out) >= limit:
+                        return
+                if not wanted:              # 全部命中都已定位，不用再往下翻
+                    return
         if isinstance(current, dict):
-            stack.extend((value, _path_join(current_path, key))
+            stack.extend((value, path + (key,))
                          for key, value in reversed(list(current.items())))
         elif isinstance(current, list):
-            stack.extend((value, f"{current_path}[{index}]")
+            stack.extend((value, path + (index,))
                          for index, value in reversed(list(enumerate(current))))
-    return False
+
+
+def _format_dup_path(path: tuple) -> str:
+    """内部路径元组 → 查询栏可用的 $.data[0].key（只在命中处调用）。"""
+    out = "$"
+    for part in path:
+        out = f"{out}[{part}]" if isinstance(part, int) else _path_join(out, str(part))
+    return out
 
 
 def find_duplicate_keys(text: str, limit: int = 50) -> list[tuple[str, str, int]]:
@@ -173,12 +180,27 @@ def find_duplicate_keys(text: str, limit: int = 50) -> list[tuple[str, str, int]
     text = (text or "").strip()
     if not text:
         return []
+    hits: list[_DupDict] = []
+
+    def hook(pairs):
+        d = _DupDict()
+        d.dups = {}
+        for key, value in pairs:
+            if key in d:
+                d.dups[key] = d.dups.get(key, 1) + 1
+            d[key] = value
+        if d.dups:                          # 解析时就收集，省掉一次全树遍历
+            hits.append(d)
+        return d
+
     try:
-        obj = json.loads(text, object_pairs_hook=_dup_hook)
+        obj = json.loads(text, object_pairs_hook=hook)
     except (json.JSONDecodeError, RecursionError, ValueError):
         return []
+    if not hits:
+        return []
     out: list[tuple[str, str, int]] = []
-    _walk_dups(obj, "$", out, limit)
+    _walk_dups(obj, out, limit, {id(d) for d in hits})
     return out
 
 
@@ -251,6 +273,13 @@ def parse_lenient(text: str, repair: bool = True, unwrap: bool = True) -> tuple[
     """宽松解析：单层内做三种修复，外层若是 JSON 字符串则反复剥壳（最多 6 层）；
     整段不是单个 JSON 但每行都是，则按 NDJSON / JSONL 合并成数组。"""
     info = ParseInfo()
+    # 清洗时悄悄改掉的字符要说一声，否则用户以为文件本来就这么干净
+    clean_notes: list[str] = []
+    for ch, note in (("\ufeff", "已去除 BOM"),
+                     ("\u200b", "已去除零宽字符"),
+                     ("\u00a0", "不换行空格已换成普通空格")):
+        if ch in text:
+            clean_notes.append(note)
     raw = clean_text(text)
     if not raw:
         raise ParseFailure("内容为空，请先粘贴或打开 JSON")
@@ -277,6 +306,10 @@ def parse_lenient(text: str, repair: bool = True, unwrap: bool = True) -> tuple[
             raise ParseFailure(DEPTH_LIMIT_MSG)
         if bad:
             info.repairs.append(f"{bad} 处孤立代理字符（如 \\ud800）已替换为 �")
+        if info.layers:
+            clean_notes.append(f"已剥掉 {info.layers} 层 JSON 字符串外壳")
+        if clean_notes:
+            info.repairs[:0] = clean_notes
         info.duplicates = find_duplicate_keys(raw)
         return obj, info
 
@@ -293,6 +326,8 @@ def parse_lenient(text: str, repair: bool = True, unwrap: bool = True) -> tuple[
         if bad:
             info.repairs.append(f"{bad} 处孤立代理字符（如 \\ud800）已替换为 �")
         info.root_type = "list"
+        if clean_notes:
+            info.repairs[:0] = clean_notes
         dups: list[tuple[str, str, int]] = []
         for index, line in enumerate((l.strip() for l in raw.splitlines() if l.strip()), 1):
             dups.extend((f"第 {index} 行 · {path}", key, count)
@@ -609,11 +644,16 @@ def summarize(obj: object, keys: list[str] | None = None, count_dups: bool = Tru
     if fields:
         label += f" · {len(fields)} 个字段"
     if dups:
-        label += f" · {dups} 条完全重复"
+        # 指定主键时判的是「主键相同」，不是「整条完全一样」，文案不能含糊
+        if keys:
+            label += f" · {dups} 条重复（按 {'、'.join(keys)}）"
+        else:
+            label += f" · {dups} 条完全重复"
     elif dups is None:
         label += f" · 重复未统计（>{DUP_SCAN_LIMIT:,} 条）"
     return {"path": path, "count": len(records), "fields": len(fields),
-            "dups": dups, "ids": ids, "label": label}
+            "dups": dups, "ids": ids, "label": label,
+            "dup_mode": "key" if keys else "full"}
 
 
 # 复用同一个编码器：比每次 json.dumps 传参少一次构造，2 万条约快 20%
@@ -1067,7 +1107,13 @@ def run_cli(argv: list[str]) -> int:
         return _cli_diff(args.diff[0], args.diff[1], args.diff_key)
 
     stdin_text: str | None = None
-    if args.inputs == ["-"] or (not args.inputs and _stdin_available()):
+    if "-" in args.inputs:
+        # `-` 可以和文件混着写（a.json - b.json）：以前只有单独一个 `-` 才走管道，
+        # 混用时它被当文件名，报一句英文 [Errno 2] No such file or directory。
+        # 管道只读一次，多个 `-` 复用同一份文本。
+        stdin_text = read_stdin_text()
+        args.inputs = ["<stdin>" if item == "-" else item for item in args.inputs]
+    elif not args.inputs and _stdin_available():
         stdin_text = read_stdin_text()
         args.inputs = ["<stdin>"]
     elif not args.inputs:
@@ -1113,6 +1159,8 @@ def run_cli(argv: list[str]) -> int:
             if "clean_obj" in out_box:      # 有超范围数字，后续统计/CSV 也用净化后的树
                 obj = out_box["clean_obj"]
             query_note = ""
+            csv_obj = obj                     # --csv 默认导出原记录集
+            csv_fields = keep_fields
             if args.query:
                 from json_path import find as path_find
                 matches, truncated = path_find(obj, args.query, limit=10000)
@@ -1123,6 +1171,9 @@ def run_cli(argv: list[str]) -> int:
                 if query_box.get("nonfinite"):
                     out_box["nonfinite"] = out_box.get("nonfinite", 0) + query_box["nonfinite"]
                 query_note = f" · 查询命中 {len(matches)} 处" + ("（已截断）" if truncated else "")
+                # --csv 以前遇到 --query 直接静默跳过，用户以为导出成功。
+                # 查询结果本身就是 [{"path","value"}]，完全可以导出。
+                csv_obj, csv_fields = payload, None
             summary = summarize(obj, dedup_keys)
             notes = "；".join(info.repairs) or "无需修复"
             if out_box.get("nonfinite"):
@@ -1136,7 +1187,10 @@ def run_cli(argv: list[str]) -> int:
                           f"出现 {dup_count} 次{more}），只保留最后一个")
             if hide_box.get("applicable") is False:
                 notes += "；当前数据里没有可处理的字段，「隐藏空值 / 字段筛选」未生效"
-            if enc not in ("utf-8", "utf-8-sig"):
+            if enc == "utf-8-sig":
+                # BOM 会被 clean_text 去掉，但用户看到「UTF-8」会以为没识别到 BOM
+                notes = f"编码 UTF-8 带 BOM（已去除） · {notes}"
+            elif enc not in ("utf-8",):
                 notes = f"编码 {encoding_label(enc)} · {notes}"
             extra = f" · 去重 {removed} 条" if removed else ""
             extra += f" · 隐藏 {filtered} 个字段值" if filtered else ""
@@ -1144,8 +1198,11 @@ def run_cli(argv: list[str]) -> int:
 
             target = None
             renamed = ""
-            if out_dir and src != "<stdin>":
-                stem = os.path.splitext(os.path.basename(src))[0]
+            if out_dir:
+                # 管道与文件混用时（a.json - -o 目录），给管道输入一个固定名字，
+                # 否则 target 会退化成目录本身，open() 报 Permission denied
+                stem = "stdin" if src == "<stdin>" else \
+                    os.path.splitext(os.path.basename(src))[0]
                 # 不同目录下的同名文件会拼出同一个 xxx_格式化.json。以前直接覆盖，
                 # 前一个结果无声消失；现在先到先得，后来的加序号。
                 candidate = os.path.join(out_dir, stem + "_格式化.json")
@@ -1167,7 +1224,7 @@ def run_cli(argv: list[str]) -> int:
                     print(f"     -> {target}{renamed}")
                 else:
                     print(content)
-                if args.csv and not args.query:
+                if args.csv:
                     # 管道输入的 src 是 "<stdin>"，直接拼 .csv 会得到 Windows 非法文件名
                     csv_path = ""
                     if target:
@@ -1178,12 +1235,13 @@ def run_cli(argv: list[str]) -> int:
                         print("     [跳过] CSV 未导出：管道输入没有文件名，请用 -o 指定输出路径")
                     else:
                         try:
-                            rows, cols = export_csv(obj, csv_path, fields=keep_fields)
+                            rows, cols = export_csv(csv_obj, csv_path, fields=csv_fields)
                         except (ValueError, OSError) as exc:
                             # JSON 正文已经产出，CSV 只是附加动作，不该把整条判失败
                             print(f"     [跳过] CSV 未导出：{exc}")
                         else:
-                            print(f"     -> CSV {rows} 条 / {cols} 字段：{csv_path}")
+                            where = "（查询结果）" if args.query else ""
+                            print(f"     -> CSV {rows} 条 / {cols} 字段{where}：{csv_path}")
         except (ParseFailure, OSError, ValueError) as exc:
             failed += 1
             print(f"[FAIL] {src} · {exc}")
