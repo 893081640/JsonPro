@@ -87,10 +87,9 @@ def f_bad_json():
 
 
 def f_repair_gap():
-    # 单引号 / 注释：CLI 是否真的不支持（与 GUI 能力对照）
+    # 单引号 + 注释：修复能力补齐后，打包版与源码都该成功且输出一致
     p = write("f5.json", "{'a':1 // c\n}")
-    (rc1, out1, _), (rc2, out2, _) = both([p])
-    return (rc1 == 1 and rc2 == 1, f"EXE rc={rc1} {out1[:120]!r}\nSRC rc={rc2} {out2[:120]!r}")
+    return same_output([p])
 
 
 def f_query():
@@ -106,7 +105,7 @@ def f_diff():
 
 def f_csv():
     p = write("f8.json", '[{"id":1},{"id":2}]')
-    target = os.path.join(WORK, "f8.csv")
+    target = os.path.join(WORK, "f8.out.csv")   # CSV 跟着输出文件命名
     if os.path.exists(target):
         os.remove(target)
     (rc1, out1, _), _ = both([p, "-o", os.path.join(WORK, "f8.out.json"), "--csv"])
@@ -121,8 +120,14 @@ def f_check():
 
 def f_help():
     (rc1, out1, err1), (rc2, out2, err2) = both(["--help"])
-    a = (out1 + err1).replace(b"json_beautifier.py", b"X")
-    b = (out2 + err2).replace(b"json_beautifier.py", b"X")
+
+    def norm(raw):
+        text = raw.decode("utf-8", "replace")
+        for name in ("json_beautifier.py", "jbcli.exe", "jbcli"):
+            text = text.replace(name, "X")
+        return " ".join(text.split())      # argparse 按 prog 名宽度换行，先归一
+
+    a, b = norm(out1 + err1), norm(out2 + err2)
     return (rc1 == rc2 == 0 and a == b, f"rc {rc1}/{rc2} len {len(a)}/{len(b)}")
 
 
