@@ -235,9 +235,12 @@ def publish(ver: str, body: str, zip_path: Path) -> None:
             "tag_name": tag, "target_commitish": "main",
             "name": f"JsonPro {tag}", "body": body,
             "draft": False, "prerelease": False,
-        })
-        if code not in (200, 201):
-            die(f"创建 Release 失败（{code}）", json.dumps(rel, ensure_ascii=False)[:300])
+        }, method="POST")
+        if code not in (200, 201) or not isinstance(rel, dict):
+            # 漏了 method="POST" 时这个端点会当成 GET，回的是版本列表而不是单个 Release，
+            # 以前会以 TypeError: list indices must be integers 收场，看不出真正原因。
+            die(f"创建 Release 失败（{code}，返回 {type(rel).__name__}）",
+                json.dumps(rel, ensure_ascii=False)[:300])
         rid = rel["id"]
         print(f"  Release {tag} 已创建")
 
@@ -329,7 +332,10 @@ def main() -> int:
 
     step(3, total, "更新 CHANGELOG.md")
     if args.dry_run:
-        print(f"  会写入 ## {ver} — {date.today().isoformat()}")
+        if changelog_body(ver) is not None:
+            print(f"  沿用已有的 ## {ver} 段落")
+        else:
+            print(f"  会写入 ## {ver} — {date.today().isoformat()}")
         section = args.note or "（dry-run 占位）"
     else:
         section = changelog_body(ver)
@@ -379,8 +385,12 @@ def main() -> int:
     run(["git", "add", "-A"])
     r = run(["git", "commit", "-m", f"发布 v{ver}"])
     if r.returncode != 0:
-        print(r.stdout[-2000:])
-        die("提交失败")
+        # 补发场景（--skip-build 重跑同一次发布）没有新改动可提交，不算失败
+        if "nothing to commit" in (r.stdout + r.stderr):
+            print("  没有新改动，跳过提交")
+        else:
+            print(r.stdout[-2000:])
+            die("提交失败")
     exists = run(["git", "rev-parse", "--verify", f"refs/tags/v{ver}"]).returncode == 0
     if exists:
         print(f"  tag v{ver} 已存在，跳过创建")
