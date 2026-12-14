@@ -9,9 +9,12 @@ JsonPro · Fluent 版
 """
 from __future__ import annotations
 
+import contextlib
 import csv
+import io
 import json
 import os
+import platform
 import re
 import sys
 import threading
@@ -22,7 +25,7 @@ if __name__ == "__main__" and "--selftest" in sys.argv:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import (QEvent, QPoint, QRegularExpression, QRect, QSettings, QSize,
-                            QStringListModel, Qt, QThread, QTimer, Signal)
+                            QStringListModel, Qt, QThread, QTimer, Signal, qVersion)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import (QAction, QColor, QFont, QFontDatabase, QKeySequence, QPainter,
                            QPainterPath, QPen, QShortcut, QSyntaxHighlighter, QTextCharFormat,
@@ -32,7 +35,10 @@ from PySide6.QtWidgets import (QApplication, QCompleter, QFileDialog, QHBoxLayou
                                QSplitter, QStackedWidget, QTabBar, QTextEdit, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
-import qfluentwidgets as qf
+# 这个包导入时会往 stdout 打一条升级广告，把命令行输出（--version / --selftest）弄脏，
+# 只在 import 期间收走它；之后所有 print 照常。
+with contextlib.redirect_stdout(io.StringIO()):
+    import qfluentwidgets as qf
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, DropDownPushButton,
                             FluentIcon, FluentWindow, InfoBar, InfoBarPosition, LineEdit,
                             MessageBoxBase, PrimaryPushButton, ProgressBar, PushButton,
@@ -60,6 +66,7 @@ from json_batch import BatchDialog  # noqa: E402
 
 APP_NAME = "JsonPro"
 APP_VERSION = "5.0.4"
+APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 SESSION_FILE = os.path.join(SETTINGS_DIR, "session.json")
 MAX_TABS = 12
 RECENT_LIMIT = 10
@@ -441,6 +448,11 @@ class EmptyState(QWidget):
         lay.addWidget(self.recent_label)
         lay.addLayout(self.recent_box)
         lay.addStretch(1)
+
+        self.ver_label = CaptionLabel(f"{APP_NAME} v{APP_VERSION} · 离线版", self)
+        self.ver_label.setAlignment(Qt.AlignCenter)
+        self.ver_label.setTextColor(QColor(150, 150, 150), QColor(132, 132, 134))
+        lay.addWidget(self.ver_label)
 
     def set_recent(self, paths: list[str]) -> None:
         while self.recent_box.count():
@@ -1410,6 +1422,69 @@ def _dialog_parent(parent):
             holder.setGeometry(screen.availableGeometry())
         _DIALOG_HOLDER = holder
     return _DIALOG_HOLDER
+
+
+class AboutDialog(MessageBoxBase):
+    """版本与运行环境。报问题时点一下就能把整段信息复制出去。"""
+
+    def __init__(self, parent=None):
+        super().__init__(_dialog_parent(parent))
+        self.setWindowTitle(f"关于 {APP_NAME}")
+        self.widget.setMinimumWidth(580)
+
+        lay = QVBoxLayout()
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+
+        title = SubtitleLabel(APP_TITLE, self)
+        font = title.font()
+        font.setPointSize(18)
+        font.setBold(True)
+        title.setFont(font)
+        lay.addWidget(title)
+
+        hint = CaptionLabel("离线 JSON 工具 · 解析、美化、查询都在本机完成，不联网、不上传", self)
+        hint.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
+        lay.addWidget(hint)
+
+        self.info = QPlainTextEdit(self)
+        self.info.setReadOnly(True)
+        self.info.setLineWrapMode(QPlainTextEdit.NoWrap)
+        mono = QFont("Cascadia Mono", 10)
+        mono.setStyleHint(QFont.Monospace)
+        self.info.setFont(mono)
+        self.info.setFixedHeight(176)
+        self.info.setPlainText(self.report_text())
+        lay.addWidget(self.info)
+
+        self.viewLayout.addLayout(lay)
+        self.yesButton.setText("复制版本信息")
+        self.cancelButton.setText("关闭")
+        # 复制不该顺手把窗口关掉，先摘掉 MessageBoxBase 默认的「确定即关闭」
+        try:
+            self.yesButton.clicked.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        self.yesButton.clicked.connect(self.copy_report)
+
+    @staticmethod
+    def report_text() -> str:
+        frozen = bool(getattr(sys, "frozen", False))
+        app_dir = os.path.dirname(sys.executable if frozen else os.path.abspath(__file__))
+        rows = [
+            ("版本", APP_VERSION),
+            ("运行时", f"Python {platform.python_version()} · {platform.architecture()[0]}"),
+            ("界面库", f"PySide6 {qVersion()} · Fluent-Widgets {getattr(qf, '__version__', '?')}"),
+            ("系统", platform.platform()),
+            ("程序目录", app_dir),
+            ("设置目录", SETTINGS_DIR),
+        ]
+        return "\n".join(f"{name}：{value}" for name, value in rows)
+
+    def copy_report(self) -> None:
+        QApplication.clipboard().setText(self.report_text())
+        self.yesButton.setText("已复制")
+        QTimer.singleShot(1400, lambda: self.yesButton.setText("复制版本信息"))
 
 
 class CommandPalette(MessageBoxBase):
@@ -2397,7 +2472,7 @@ class SchemaDialog(MessageBoxBase):
 class FluentBeautifier(FluentWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} · 离线版")
+        self.setWindowTitle(f"{APP_TITLE} · 离线版")
         icon_path = resource_path("app.ico")
         if os.path.exists(icon_path):
             from PySide6.QtGui import QIcon
@@ -2588,10 +2663,13 @@ class FluentBeautifier(FluentWindow):
                 ("生成模型代码", self.open_codegen, ""),
                 ("从数据生成 Schema", self.open_schema_gen, ""),
                 ("批量处理", self.open_batch, ""),
-                ("选项", lambda: self.btn_options.setChecked(not self.btn_options.isChecked()), "")):
+                ("选项", lambda: self.btn_options.setChecked(not self.btn_options.isChecked()), ""),
+                (f"关于 {APP_TITLE}", self.show_about, "版本与运行环境")):
             if text == "转为 YAML":
                 more_menu.addSeparator()
             if text == "生成模型代码":
+                more_menu.addSeparator()
+            if text.startswith("关于 "):
                 more_menu.addSeparator()
             action = QAction(text, self)
             if tip:
@@ -3158,6 +3236,13 @@ class FluentBeautifier(FluentWindow):
         self.status_label = CaptionLabel("等待输入 · 支持拖入文件", card)
         self.status_label.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
         row.addWidget(self.status_label, 1)
+
+        self.ver_label = CaptionLabel(f"v{APP_VERSION}", card)
+        self.ver_label.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
+        self.ver_label.setCursor(Qt.PointingHandCursor)
+        self.ver_label.setToolTip(f"{APP_TITLE} · 点击查看版本与运行环境")
+        self.ver_label.installEventFilter(self)
+        row.addWidget(self.ver_label)
 
         self.pos_label = CaptionLabel("", card)
         self.pos_label.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
@@ -4144,6 +4229,11 @@ QTabBar::close-button {{ subcontrol-position: right; }}
                 if index >= 0:
                     self._close_tab(index)
                     return True
+        ver_label = getattr(self, "ver_label", None)
+        if (ver_label is not None and obj is ver_label
+                and event.type() == QEvent.MouseButtonRelease):
+            self.show_about()
+            return True
         return super().eventFilter(obj, event)
 
     def _install_docs(self, docs: list[dict], active: int) -> None:
@@ -4782,6 +4872,7 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             ("转为 XML", "转换", "", lambda: self.convert_to("xml")),
             ("从 CSV 导入", "转换", "", self.import_csv),
             ("载入示例数据", "帮助", "", self.load_example),
+            ("关于与版本信息", "帮助", "", self.show_about),
         ]
 
     def open_palette(self) -> None:
@@ -4810,6 +4901,12 @@ QTabBar::close-button {{ subcontrol-position: right; }}
     def open_batch(self) -> None:
         """批量：多个文件的格式化 / 修复 / 去重一次跑完。"""
         BatchDialog(self._start_dir(), self).exec()
+
+    def show_about(self) -> None:
+        """版本与运行环境；状态栏的版本号、命令面板、帮助菜单都到这儿。"""
+        dlg = AboutDialog(self)
+        dlg.exec()
+        dlg.deleteLater()
 
     def open_goto(self) -> None:
         """Ctrl+G：跳行。行号从 1 开始，越界自动夹到首尾。"""
@@ -5917,6 +6014,18 @@ def selftest() -> int:
         assert win._docs[base]["view"] == "table", win._docs[base]["view"]
         assert win.out_stack.currentIndex() == 2, "切回标签没恢复表格视图"
         win.set_out_view("text")
+
+        # 60 版本号在界面上：标题 / 状态栏 / 空状态 / 关于都能读到
+        assert APP_VERSION in win.windowTitle(), win.windowTitle()
+        assert win.ver_label.text() == f"v{APP_VERSION}", win.ver_label.text()
+        assert APP_VERSION in win.empty_state.ver_label.text(), "空状态页没显示版本"
+        about = AboutDialog(win)
+        report = about.report_text()
+        assert f"版本：{APP_VERSION}" in report, report
+        assert "Python" in report and "PySide6" in report, report
+        about.copy_report()
+        assert APP_VERSION in QApplication.clipboard().text(), "复制版本信息没写进剪贴板"
+        about.deleteLater()
         return 0
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"selftest failed: {exc}\n")
@@ -5991,6 +6100,9 @@ def _serve_single_instance(window) -> QLocalServer:
 
 def main() -> int:
     args = sys.argv[1:]
+    if "--version" in args or "-v" in args:
+        print(f"{APP_TITLE} · 离线版")
+        return 0
     if "--selftest" in args:
         return selftest()
 
@@ -6000,6 +6112,7 @@ def main() -> int:
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(APP_VERSION)
 
     if not headless and _already_running():
         return 0                            # 第二次双击：交给已有窗口，别再开一个

@@ -428,6 +428,42 @@ def density():
         w.close()
 
 
+def version_in_ui():
+    w = new_window()
+    try:
+        if jf.APP_VERSION not in w.windowTitle():
+            return False, f"标题没有版本号：{w.windowTitle()}"
+        if w.ver_label.text() != f"v{jf.APP_VERSION}":
+            return False, f"状态栏：{w.ver_label.text()}"
+        if jf.APP_VERSION not in w.empty_state.ver_label.text():
+            return False, "空状态页没有版本号"
+        if jf.APP_TITLE != f"{jf.APP_NAME} v{jf.APP_VERSION}":
+            return False, jf.APP_TITLE
+
+        dlg = jf.AboutDialog(w)
+        try:
+            report = dlg.report_text()
+            if f"版本：{jf.APP_VERSION}" not in report:
+                return False, report
+            if "Python" not in report or "PySide6" not in report:
+                return False, report
+            dlg.copy_report()
+            if jf.APP_VERSION not in QApplication.clipboard().text():
+                return False, "复制版本信息没进剪贴板"
+            if dlg.yesButton.text() != "已复制":
+                return False, dlg.yesButton.text()
+        finally:
+            dlg.deleteLater()
+
+        if not callable(getattr(w, "show_about", None)):
+            return False, "缺少 show_about"
+        if not any("关于" in a[0] for a in w._actions_index()):
+            return False, "命令面板没有「关于」"
+        return True, ""
+    finally:
+        w.close()
+
+
 def main():
     case("J1 表格视图就地编辑", table_view)
     case("J2 表格滚动状态", table_scroll_restore)
@@ -445,6 +481,7 @@ def main():
     case("J14 复制为", copy_as_formats)
     case("J15 视图状态记忆", view_memory)
     case("J16 密度自适应", density)
+    case("J17 版本号显示", version_in_ui)
 
     bad = [r for r in results if not r[1]]
     print(f"\n合计 {len(results)}，失败 {len(bad)}")
