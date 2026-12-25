@@ -1,13 +1,13 @@
 {
     "##": "由 packaging/make_manifests.py 生成，改版本请重跑脚本，不要手改",
-    "version": "5.1",
+    "version": "5.2",
     "description": "Windows 上的离线 JSON 工具箱：格式化、修复、JSONPath 查询、结构对比、JSON Schema 校验、格式互转（YAML/XML/CSV/XLSX）、数据脱敏、Mock 数据生成与命令行工具。全部处理都在本机完成，不联网、不上传任何数据。",
     "homepage": "https://github.com/893081640/JsonPro",
     "license": "GPL-3.0-only",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/893081640/JsonPro/releases/download/v5.1/JsonPro-v5.1-win64.zip",
-            "hash": "fb60d9f58f6550d472e62c074d492c4812afc5a92a96914c0cc7bea461211903",
+            "url": "https://github.com/893081640/JsonPro/releases/download/v5.2/JsonPro-v5.2-win64.zip",
+            "hash": "0f2d3fddca70cc677f7717f0e22fabcd88deb2906f13ccc219718d7ded7d6404",
             "extract_dir": "JsonPro"
         }
     },
