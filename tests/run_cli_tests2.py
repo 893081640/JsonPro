@@ -42,7 +42,7 @@ def write(name, data, encoding="utf-8"):
 
 def body_of(out):
     """去掉状态行与 -> 行后的 JSON 正文。"""
-    lines = [l for l in out.splitlines() if not l.startswith(("     ->", "     [跳过]"))]
+    lines = [ln for ln in out.splitlines() if not ln.startswith(("     ->", "     [跳过]"))]
     if lines and lines[0].startswith(("[OK]", "[FAIL]")):
         lines = lines[1:]
     return "\n".join(lines).strip()

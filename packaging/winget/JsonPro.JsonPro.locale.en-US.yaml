@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+# 由 packaging/make_manifests.py 生成，改版本请重跑脚本，不要手改
+PackageIdentifier: JsonPro.JsonPro
+PackageVersion: "5.1"
+PackageLocale: en-US
+Publisher: JsonPro
+PublisherUrl: https://github.com/893081640/JsonPro
+Author: 893081640
+PackageName: JsonPro
+PackageUrl: https://github.com/893081640/JsonPro
+License: GPL-3.0
+LicenseUrl: https://github.com/893081640/JsonPro/blob/main/LICENSE
+ShortDescription: Offline JSON formatter, repair, query and conversion toolbox
+Description: >-
+  Offline JSON toolbox for Windows: format, repair, JSONPath query, structural diff, schema validation, format conversion (YAML/XML/CSV/XLSX), masking, mock data and a CLI. All processing stays on your machine.
+Tags:
+  - json
+  - formatter
+  - viewer
+  - diff
+  - developer-tools
+  - windows
+ReleaseNotesUrl: https://github.com/893081640/JsonPro/releases/tag/v5.1
+ManifestType: locale
+ManifestVersion: 1.6.0

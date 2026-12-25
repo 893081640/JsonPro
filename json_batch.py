@@ -7,19 +7,18 @@ JsonPro · 批量处理
 """
 from __future__ import annotations
 
-import json
 import os
 import threading
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from qfluentwidgets import (CaptionLabel, CheckBox, ComboBox, LineEdit, MessageBoxBase,
                             PrimaryPushButton, ProgressBar, PushButton, TransparentToolButton,
                             FluentIcon)
 
-from json_beautifier import (ParseFailure, dedup_records, dumps_json, human_size,
+from json_beautifier import (dedup_records, dumps_json, human_size,
                              parse_lenient, parse_indent, read_text_file)
 from json_repair import diagnose_and_repair
 

@@ -57,7 +57,8 @@ def header(flags):
 
 
 def linkinfo(target, workdir):
-    ansi = lambda s: s.encode("mbcs") + b"\x00"
+    def ansi(s):
+        return s.encode("mbcs") + b"\x00"
     vol = struct.pack("<IIII", 17, 3, 0, 0x10) + b"\x00"
     base = ansi(target)
     suffix = b"\x00"

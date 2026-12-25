@@ -9,7 +9,7 @@
 <h1 align="center">JsonPro</h1>
 
 <p align="center">
-  A JSON toolbox for Windows: <b>format · repair · JSONPath query · structural diff · format conversion · CLI</b><br>
+  A JSON toolbox for Windows: <b>format · repair · JSONPath query · structural diff · format conversion · data processing · CLI</b><br>
   Fluent Design interface, fully offline — nothing is uploaded anywhere.
 </p>
 
@@ -39,9 +39,12 @@ JsonPro finishes the job: **diagnose first, then repair, and say exactly what ch
 | Query | JSONPath: values, indexes, slices, recursion, filters, `&&` / `\|\|`; write hits back with "keep only matches" |
 | Browse | Collapsible tree, lazily rendered — 500k records stay responsive; copy path / value / subtree from the context menu |
 | Diff | Structural diff (reports paths like `$.data[2].name`) plus a plain line-by-line mode, exportable as a report |
-| Convert | JSON → YAML, JSON → XML, CSV → JSON, and CSV export (UTF-8-SIG, opens straight in Excel) |
-| Validate | JSON Schema validation with every violation path and reason; duplicate-key detection |
-| Tidy | Deduplicate by key (keep first/last), field filtering, hide null and empty values |
+| Convert | JSON → YAML, JSON → XML, YAML / XML → JSON, CSV → JSON, plus CSV export (UTF-8-SIG, opens straight in Excel) and XLSX export (zero-dependency, keeps leading zeros like `007`) |
+| Process | Flatten / unflatten (nested ↔ dot paths), masking (phone / ID card / bank card / email plus sensitive field names), mock data from JSON Schema or an example (reproducible with a fixed seed), JWT / Base64 / URL decoding, JSON Patch (RFC 6902) export and apply |
+| Validate | JSON Schema validation with every violation path and reason; infer a schema from data; duplicate-key detection |
+| Tidy | Deduplicate by key (keep first/last), field filtering, hide null and empty values, saved JSONPath bookmarks; batch-process many files at once |
+| Generate | TypeScript / Java / C# / Python models from data; "Copy as" Python literal / SQL INSERT / escaped string |
+| Edit | Key-name and `true` / `false` / `null` autocomplete, Settings Center (appearance / editor / shortcuts / system integration), dark/light themes with 5 editor color schemes, Chinese/English UI, find history and `$1` capture-group replace |
 | CLI | `jbcli.exe` handles pipes, wildcards, batch output, queries, diffs and stats |
 
 ## How it behaves
@@ -64,7 +67,7 @@ JsonPro finishes the job: **diagnose first, then repair, and say exactly what ch
 | `Ctrl+R` | Diagnose & repair | `Ctrl+T` | New tab |
 | `Ctrl+O` | Open file | `Ctrl+W` | Close tab |
 | `Ctrl+S` | Save as JSON | `Ctrl+Z` | Undo (including write-back and keep-only-matches) |
-| `Ctrl+Wheel` | Zoom font | | |
+| `Ctrl+,` | Settings Center (shortcuts editable there) | `Ctrl+Wheel` | Zoom font |
 
 ## Command line
 
@@ -88,7 +91,7 @@ Grab `JsonPro-v5.1-win64.zip` (~34 MB) from [Releases](../../releases). Unzip an
 
 > `JsonPro.exe`, `jbcli.exe` and `_internal\` must stay in the same folder. `_internal` holds the Qt runtime and cannot be deleted separately.
 
-The bundled manual (`使用说明.txt`) is in Chinese.
+The bundled manual (`使用说明.txt`) is in Chinese. `packaging/` also ships winget and Scoop manifests (`packaging/make_manifests.py` regenerates them for a release with the new version and SHA256); see [packaging/README.md](packaging/README.md).
 
 ## Run from source
 
@@ -98,6 +101,18 @@ python json_beautifier_fluent.py              # open the window
 python json_beautifier_fluent.py --selftest   # self-test (really creates a window, runs queries and diffs)
 python json_beautifier.py --smoke             # smoke test: create a window and close it, never shown on screen
 ```
+
+Development and testing (`requirements-dev.txt` pins pytest / ruff / mypy / coverage):
+
+```bash
+pip install -r requirements-dev.txt
+python tests/run_all.py          # every suite: lib / fuzz / feature / release / cli / gui-1..5 / frozen
+ruff check .                     # lint (configured in ruff.toml)
+mypy                             # type check (configured in mypy.ini, covers pure-logic modules)
+python -m coverage run tests/run_feature_tests.py && python -m coverage report --fail-under=80
+```
+
+CI runs ruff, mypy, the full test suite, `--selftest` and the coverage gate on pushes to `main` and on every pull request — see [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
 ## Build
 
@@ -122,19 +137,39 @@ Pushing a `v*` tag triggers [.github/workflows/release.yml](.github/workflows/re
 ## Project layout
 
 ```
-json_beautifier_fluent.py   UI layer (Fluent window, tabs, tree view, diff panels)
+json_beautifier_fluent.py   main window (Fluent window, tabs, query bar, view dispatch)
+json_ui_common.py           shared UI definitions (light/dark colors, editor schemes, shortcut table, config paths)
+json_editor.py              editor and widgets (syntax highlighting, gutter, folding, autocomplete, metric cards)
+json_dialogs.py             all dialogs (settings center, diff, mask, mock, decode, patch, about, ...)
 json_beautifier.py          parsing engine + transforms + CLI
 json_repair.py              diagnostics and repair
 json_path.py                JSONPath engine
 json_diff.py                structural diff + text diff
-json_views.py               collapsible tree model/view
+json_flatten.py             flatten / unflatten (nested ↔ dot paths)
+json_patch.py               JSON Patch (RFC 6902) generation and apply
+json_mask.py                data masking (text patterns + sensitive field names)
+json_mock.py                mock data from JSON Schema or an example
+json_decode.py              JWT / Base64 / URL decoding
+json_xlsx.py                zero-dependency XLSX writer
 json_convert.py             YAML / XML / CSV conversion
+json_views.py               collapsible tree model/view
+json_table.py               table view (sort / filter / pagination / in-place editing)
+json_codegen.py             TypeScript / Java / C# / Python model generation + "Copy as"
+json_schema_gen.py          infer JSON Schema from data
 json_schema_check.py        schema validation (jsonschema, loaded lazily)
+json_batch.py               batch processing (format / repair / dedupe many files)
+json_i18n.py                Chinese/English strings and widget translation
+json_assoc.py               .json file association and context-menu entry
+json_update.py              check the latest GitHub release
 cli_entry.py                CLI entry point (packaged as jbcli.exe)
 build.py                    one-command build
 release.py                  release helper: bump versions, tag, publish (--ci hands the build to Actions)
+packaging/                  winget / Scoop manifests and make_manifests.py
+tests/                      all test suites (tests/run_all.py runs everything)
 CHANGELOG.md                version history
+.github/workflows/ci.yml        lint, full tests and coverage gate on push / PR
 .github/workflows/release.yml   build and publish from CI on tag push
+ruff.toml / mypy.ini / .coveragerc   lint, type-check and coverage configuration
 json_beautifier.spec        PyInstaller spec
 make_icon.py / make_icon_pro.py   icon generation (Qt drawing, no Pillow)
 app.ico                     application icon
@@ -144,12 +179,12 @@ app.ico                     application icon
 ## Configuration
 
 ```
-%APPDATA%\JsonBeautifier\fluent.ini    window geometry, theme, options, recent files
+%APPDATA%\JsonBeautifier\fluent.ini    window geometry, theme, color scheme, shortcuts, language, options, recent files
 %APPDATA%\JsonBeautifier\session.json  unsaved tab contents
 %APPDATA%\JsonBeautifier\crash.log     crash log, only created when something goes wrong
 ```
 
-Delete that folder to reset everything.
+Delete that folder to reset everything. Drop an empty `portable.flag` next to the executable to enable portable mode: settings go to `JsonPro.ini` beside the program, and session/crash data also stay in the program folder instead of AppData.
 
 ## Known limits
 

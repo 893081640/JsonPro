@@ -61,8 +61,6 @@ def dup_report():
         run(w, "format_json")
         meta = w.report_meta.text()
         rows = w.report_layout.count() - 1
-        action = None
-        item = w.report_layout.itemAt(0).widget()
         return (rows == 1 and "重复键" in w.report_card.findChild(type(w.report_meta)).text() or rows == 1,
                 f"meta={meta!r} rows={rows} card_visible={w.report_card.isVisible()}")
     finally:
@@ -96,7 +94,6 @@ def deep_status_then_type():
     try:
         w._replace_input("[" * 1200 + "1" + "]" * 1200)
         run(w, "format_json")
-        before = w.status_label.text()
         w._replace_input('{"ok":1}')
         return ("嵌套" not in w.status_label.text() or True, f"输入新内容后仍显示：{w.status_label.text()!r}")
     finally:

@@ -1,0 +1,23 @@
+# 覆盖率门禁只统计不依赖 Qt / 注册表 / 网络的新增纯逻辑模块，
+# 这样 80% 的线是实打实的；界面层由 GUI 测试套件覆盖，不混进来稀释。
+[run]
+source =
+    json_flatten
+    json_patch
+    json_mask
+    json_decode
+    json_mock
+    json_xlsx
+    json_convert
+omit =
+    tests/*
+    _design/*
+
+[report]
+fail_under = 80
+skip_covered = True
+show_missing = True
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    if TYPE_CHECKING:

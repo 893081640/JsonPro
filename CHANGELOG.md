@@ -9,6 +9,58 @@ python release.py 5.1            # 把「未发布」整段改成 ## 5.1 — 日
 python release.py 5.1 "修复：…"   # 还没攒条目时，直接用这句话生成一条
 ```
 
+## 未发布
+
+### 新增 · 数据加工
+
+- 「加工」下拉菜单：扁平化 / 展开（嵌套 ↔ 点号路径）、YAML → JSON、XML → JSON、数据脱敏、Mock 数据、解析 JWT / Base64 / URL、应用 JSON Patch、导出 XLSX
+- 扁平化 / 展开：`flatten` 把嵌套摊平成 `a.b.0` 点号键（可限最大深度、可换分隔符），`unflatten` 把数字段还原成数组，往返不丢数据
+- YAML / XML 导入：YAML 多文档合成数组、日期保持 ISO 字符串；XML 属性收进 `@attr`、文本进 `#text`、重复标签变数组，拒绝 `DOCTYPE` / `ENTITY`
+- 脱敏：手机号、身份证（校验位校验，订单号不误伤）、银行卡、邮箱四类文本，加上 password / token / secret 等敏感字段名；先预览会遮多少处，原对象不改
+- Mock 数据：按 JSON Schema（`$ref` / `oneOf` / `anyOf` / `allOf` / `enum` / `const` / `pattern` / `format` 等）或按样例生成，固定 seed 可复现；没写 format 时按字段名猜（email / phone / name / zip / uuid / 头像 / 城市 / 日期…）
+- JWT / Base64 / URL 解析：依次识别并解出 header / payload / 查询参数，Base64 兼容 URL 安全字母表与缺填充，二进制给 hex
+- JSON Patch（RFC 6902）：对比对话框新增「导出 Patch」；「应用 Patch」支持 add / remove / replace / move / copy / test，指针转义与根路径都按规范处理
+- 导出 XLSX：零依赖（zipfile + SpreadsheetML），保留前导零 `007`、冻结表头、自动筛选、列宽按内容估算、非法 XML 字符自动清理
+
+### 新增 · 编辑器与界面
+
+- 自动补全：在 `{` / `,` 后输入引号即按当前文档已有键补全（继续打字过滤，回车 / Tab 接受）；冒号后输入 `t` / `f` / `n` 补 `true` / `false` / `null`
+- 设置中心（`Ctrl+,`）：外观（明暗 / 跟随系统 / 编辑器配色）、编辑器（字号 / 缩进线 / 自动补全）、快捷键（14 项可改、冲突检测、恢复默认）、系统集成（`.json` 关联）、界面语言，支持搜索设置项
+- 主题与配色：跟随系统 / 深色 / 浅色，编辑器 5 套配色（跟随明暗 / GitHub / VS Code Dark+ / Monokai / Solarized）
+- 查找增强：`Ctrl+F` 有选中文本时自动填入并切换查找范围；「最近查找」历史保留 10 条可清空；替换支持 `$1` / `${name}` 捕获组与 `$$` 字面量
+- 查询书签：把常用 JSONPath 命名收藏，从查询栏书签菜单一键执行或删除
+- 英文界面：中 / 英切换，主窗口立即重译，之后打开的对话框在显示时自动翻译（约 170 条词条）
+- 关于对话框新增「检查更新」：手动点击才访问 GitHub Releases，有新版可一键打开发布页，平时保持完全离线
+- 文件关联：设置中心可把 `.json` 关联到本程序并添加右键菜单「用 JsonPro 打开」，可一键还原
+- 便携模式：程序同目录放一个空的 `portable.flag`，配置写到程序旁的 `JsonPro.ini`，不碰 AppData
+
+### 新增 · 工程与分发
+
+- 拆分 7700 行主文件：界面公共定义 `json_ui_common.py`、编辑器控件 `json_editor.py`、全部对话框 `json_dialogs.py`，主窗口降到约 4600 行，`jf.XXX` 访问方式保持不变
+- CI（`.github/workflows/ci.yml`）：push main / PR 跑 ruff、mypy、全量测试、`--selftest` 与覆盖率门禁（新增纯逻辑模块 ≥ 80%）
+- 开发工具配置：`requirements-dev.txt`（pytest / ruff / mypy / coverage）、`ruff.toml`、`mypy.ini`、`.coveragerc`
+- 新增测试套件：`tests/run_feature_tests.py`（57 项纯逻辑）、`tests/run_release_tests.py`（34 项 release.py 与清单生成）、`tests/run_gui_tests5.py`（28 项新界面）
+- winget / Scoop 清单与生成脚本：`packaging/make_manifests.py` 按版本和 zip 自动算 SHA256 并生成清单，用法见 `packaging/README.md`
+- `--selftest` 扩到 63 项：新加工能力、语言 / 配色 / 字体 / 快捷键、表格分页
+
+### 性能
+
+- 大文件异步加载：≥ 1.5 MB 的文件在后台线程读取与解码，进度条可取消，读盘时界面不冻结
+- 表格视图分页：每页 500 行，大结果集不再一次建几万个单元格；筛选跨全部分页查找，换筛选词回到第 1 页
+- 启动优化：表格 / 树形 / 代码生成 / Schema / 批量 / jsonschema 等重模块按需懒加载
+
+### 修复
+
+- 扁平化 `max_depth` 到达上限时把整棵子树变成空对象 / 数组，数据丢失——现在整棵子树原样保留
+- Mock 生成 `const` / `enum` 未声明 type 时被转成字符串，类型丢失——原样保留值类型
+- Mock 字段名 `zip` 被误判成 IPv4 地址（含 "ip" 子串）——改为精确字段名判断并生成 6 位邮编
+- 不落盘模式（自检 / 冒烟）下改快捷键不生效——改键结果以内存覆盖表为准，QSettings 只负责持久化
+- 表格筛选后清空会停在原末页、只剩少量行——筛选词变化时回到第 1 页
+- 补全弹窗接受补全后未隐藏，后续输入误走补全前缀更新——插入补全时先隐藏弹窗
+- `json_i18n` 翻译 `QGroupBox` 时误调 `text()` / `setText()`——改为 `title()` / `setTitle()`
+- `release.py` 类型标注 `NoReturn` 未导入
+- 清理 tests / 脚本里未使用的导入与变量，`ruff check .` 与 `mypy` 全绿
+
 ## 5.1 — 2026-12-14
 
 ### 新增

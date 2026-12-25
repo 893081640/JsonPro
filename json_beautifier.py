@@ -34,7 +34,6 @@ import json
 import os
 import re
 import sys
-import traceback
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------- 常量
@@ -329,7 +328,7 @@ def parse_lenient(text: str, repair: bool = True, unwrap: bool = True) -> tuple[
         if clean_notes:
             info.repairs[:0] = clean_notes
         dups: list[tuple[str, str, int]] = []
-        for index, line in enumerate((l.strip() for l in raw.splitlines() if l.strip()), 1):
+        for index, line in enumerate((ln.strip() for ln in raw.splitlines() if ln.strip()), 1):
             dups.extend((f"第 {index} 行 · {path}", key, count)
                         for path, key, count in find_duplicate_keys(line, limit=20))
             if len(dups) >= 50:

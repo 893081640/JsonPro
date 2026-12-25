@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
+# 由 packaging/make_manifests.py 生成，改版本请重跑脚本，不要手改
+PackageIdentifier: JsonPro.JsonPro
+PackageVersion: "5.1"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.6.0

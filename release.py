@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
@@ -33,6 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date
+from typing import NoReturn
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -59,7 +59,7 @@ def step(n: int, total: int, text: str) -> None:
     print(f"\n[{n}/{total}] {text}")
 
 
-def die(msg: str, hint: str = "") -> "NoReturn":  # type: ignore[valid-type]
+def die(msg: str, hint: str = "") -> NoReturn:
     print(f"\n[失败] {msg}", file=sys.stderr)
     if hint:
         print(f"       {hint}", file=sys.stderr)

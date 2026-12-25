@@ -19,6 +19,9 @@ venv/
 crash.log
 *.log
 session.json
+.coverage
+coverage.xml
+htmlcov/
 
 # ---------- 编辑器 / 系统 ----------
 .vscode/

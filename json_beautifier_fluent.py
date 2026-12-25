@@ -10,11 +10,9 @@ JsonPro · Fluent 版
 from __future__ import annotations
 
 import contextlib
-import csv
 import io
 import json
 import os
-import platform
 import re
 import sys
 import threading
@@ -24,50 +22,81 @@ import traceback
 if __name__ == "__main__" and "--selftest" in sys.argv:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import (QEvent, QPoint, QRegularExpression, QRect, QSettings, QSize,
-                            QStringListModel, Qt, QThread, QTimer, Signal, qVersion)
+from PySide6.QtCore import (QEvent, QPoint, QSettings, QStringListModel, Qt, QThread, QTimer, Signal)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtGui import (QAction, QColor, QFont, QFontDatabase, QKeySequence, QPainter,
-                           QPainterPath, QPen, QShortcut, QSyntaxHighlighter, QTextCharFormat,
-                           QTextCursor, QTextDocument, QTextFormat, QPalette)
-from PySide6.QtWidgets import (QApplication, QCompleter, QFileDialog, QHBoxLayout, QHeaderView,
-                               QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QSizePolicy,
-                               QSplitter, QStackedWidget, QTabBar, QTextEdit, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtGui import (QAction, QColor, QKeySequence, QShortcut, QTextCursor, QTextDocument, QPalette)
+from PySide6.QtWidgets import (QApplication, QCompleter, QFileDialog,
+                               QHBoxLayout, QMenu, QSplitter,
+                               QStackedWidget, QTabBar, QTextEdit, QVBoxLayout, QWidget)
 
 # 这个包导入时会往 stdout 打一条升级广告，把命令行输出（--version / --selftest）弄脏，
 # 只在 import 期间收走它；之后所有 print 照常。
 with contextlib.redirect_stdout(io.StringIO()):
     import qfluentwidgets as qf
-from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, DropDownPushButton,
+from qfluentwidgets import (CaptionLabel, ComboBox, DropDownPushButton,
                             FluentIcon, FluentWindow, InfoBar, InfoBarPosition, LineEdit,
-                            MessageBoxBase, PrimaryPushButton, ProgressBar, PushButton,
-                            SearchLineEdit, SegmentedWidget, SmoothScrollArea, SubtitleLabel,
-                            SwitchButton, Theme, TransparentToolButton)
+                            PrimaryPushButton, ProgressBar, PushButton,
+                            SearchLineEdit, SegmentedWidget, SmoothScrollArea, SubtitleLabel, SwitchButton, Theme, TransparentToolButton)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from json_beautifier import (DUP_SCAN_LIMIT, SETTINGS_DIR, ParseFailure, decode_bytes,  # noqa: E402
                              dedup_records, dumps_json, encoding_label, export_csv,
                              find_duplicate_keys, human_size, parse_indent, parse_lenient,
                              read_text_file, resource_path, summarize, transform_obj)
-from json_diff import (ADDED, CHANGED, REMOVED, TYPE, Change,  # noqa: E402
-                       diff as diff_json, guess_key, summary as diff_summary, text_diff,
-                       to_query_path, to_text as diff_to_text)
+from json_diff import (ADDED, CHANGED, diff as diff_json, text_diff,  # noqa: E402, F401
+                       to_query_path)  # ADDED 供测试/外部使用
 from json_path import (PathSyntaxError, find as path_find,  # noqa: E402
                        format_index, format_key)
 from json_repair import Issue, diagnose_and_repair  # noqa: E402
-from json_schema_check import HAS_JSONSCHEMA, check as schema_check, load_schema  # noqa: E402
-from json_convert import HAS_YAML, csv_to_records, to_xml, to_yaml  # noqa: E402
-from json_views import JsonTreePanel  # noqa: E402
-from json_table import JsonTablePanel  # noqa: E402
-from json_codegen import COPY_AS, copy_as, generate as generate_code  # noqa: E402
-from json_schema_gen import infer_schema  # noqa: E402
-from json_batch import BatchDialog  # noqa: E402
+from json_convert import (csv_to_records, from_xml, from_yaml,  # noqa: E402
+                          to_xml, to_yaml)
+from json_ui_common import (SCHEME_LABELS, SHORTCUT_DEFS,  # noqa: E402
+                            palette, set_color_scheme, current_color_scheme,
+                            settings_path, can_use_mica, data_dir)
+from json_editor import (GlassCard, EmptyState, JsonHighlighter, JsonCodeEditor,  # noqa: E402
+                         Metric)
+from json_dialogs import (IssueRow, FieldDialog, DiscardDialog, _dialog_parent,  # noqa: E402
+                          AboutDialog, CommandPalette, GotoLineDialog, ReplaceDialog,
+                          CodeGenDialog, SchemaGenDialog, DiffDialog, SchemaDialog,
+                          TextPromptDialog, MaskDialog, MockDialog, DecodeDialog,
+                          ApplyPatchDialog, SettingsDialog)
+
+# 体积较大的界面/引擎模块走按需导入：启动时只加载主窗口真正要用的东西。
+# 外部（自检、测试）仍可直接 `jf.BatchDialog` / `jf.JSON…`，通过模块级 __getattr__ 兜底。
+_LAZY_IMPORTS = {
+    "JsonTreePanel": ("json_views", "JsonTreePanel"),
+    "JsonTablePanel": ("json_table", "JsonTablePanel"),
+    "COPY_AS": ("json_codegen", "COPY_AS"),
+    "copy_as": ("json_codegen", "copy_as"),
+    "generate_code": ("json_codegen", "generate"),
+    "infer_schema": ("json_schema_gen", "infer_schema"),
+    "BatchDialog": ("json_batch", "BatchDialog"),
+    "schema_check": ("json_schema_check", "check"),
+    "load_schema": ("json_schema_check", "load_schema"),
+    "HAS_JSONSCHEMA": ("json_schema_check", "HAS_JSONSCHEMA"),
+}
+
+
+def __getattr__(name: str):
+    target = _LAZY_IMPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+    value = getattr(importlib.import_module(target[0]), target[1])
+    globals()[name] = value
+    return value
+
+
+def _has_jsonschema() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("jsonschema") is not None
 
 APP_NAME = "JsonPro"
 APP_VERSION = "5.1"
 APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
-SESSION_FILE = os.path.join(SETTINGS_DIR, "session.json")
+# 便携模式下会话等数据也放在程序旁，只有在没有 portable.flag 时才用 AppData
+DATA_DIR = data_dir(SETTINGS_DIR)
+SESSION_FILE = os.path.join(DATA_DIR, "session.json")
 MAX_TABS = 12
 RECENT_LIMIT = 10
 QUERY_HISTORY_LIMIT = 20
@@ -300,2173 +329,6 @@ class Worker(QThread):
             self.err.emit(exc)
 
 
-# ============================================================ 配色
-
-LIGHT = {
-    "card": QColor(255, 255, 255, 190),
-    "card_drag": QColor(255, 255, 255, 210),
-    "border": QColor(0, 0, 0, 26),
-    "accent": QColor(0, 103, 192),
-    "fg": "#1b1b1b",
-    "gutter": "#6b6b6b",
-    "gutter_cur": "#0067c0",
-    "line": QColor(0, 120, 212, 22),
-    "sel": QColor(0, 120, 212, 70),
-    "find": QColor(255, 185, 0, 110),
-    "find_cur": QColor(255, 140, 0, 190),
-    "error": QColor(220, 38, 38, 40),
-    "warn": QColor(245, 158, 11, 34),
-    "key": "#0451a5", "str": "#a31515", "num": "#098658", "lit": "#0000c0", "punct": "#444444",
-}
-DARK = {
-    "card": QColor(38, 38, 42, 178),
-    "card_drag": QColor(48, 48, 54, 200),
-    "border": QColor(255, 255, 255, 34),
-    "accent": QColor(96, 176, 255),
-    "fg": "#e8e8e8",
-    # 原来的 #8f8f94 压在 #26262a 上只有 3.3:1，行号和状态栏灰字看着吃力；
-    # 提到 #b0b0b6 约 5.6:1，深色下仍不刺眼
-    "gutter": "#b0b0b6",
-    "gutter_cur": "#79b8ff",
-    "line": QColor(120, 180, 255, 30),
-    "sel": QColor(90, 150, 255, 80),
-    "find": QColor(255, 200, 0, 70),
-    "find_cur": QColor(255, 170, 0, 150),
-    "error": QColor(255, 80, 80, 45),
-    "warn": QColor(255, 170, 0, 42),
-    "key": "#9cdcfe", "str": "#ce9178", "num": "#b5cea8", "lit": "#569cd6", "punct": "#c8c8c8",
-}
-
-
-def palette() -> dict:
-    return DARK if qf.isDarkTheme() else LIGHT
-
-
-def can_use_mica() -> bool:
-    """只有 Win11 22000+ 且系统开启透明效果时才启用 Mica，否则退回纯色底。"""
-    if sys.platform != "win32":
-        return False
-    try:
-        if sys.getwindowsversion().build < 22000:
-            return False
-        import winreg
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-        ) as key:
-            enabled, _ = winreg.QueryValueEx(key, "EnableTransparency")
-        return bool(enabled)
-    except OSError:
-        return True
-
-
-# ============================================================ 亚克力卡片
-
-class GlassCard(QWidget):
-    """半透明圆角面板：透出背后的 Mica / 壁纸，形成亚克力层次。"""
-
-    def __init__(self, radius: int = 12, parent=None):
-        super().__init__(parent)
-        self.radius = radius
-        self.drag_active = False
-        self.setAttribute(Qt.WA_StyledBackground, False)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-
-    def set_drag_active(self, active: bool) -> None:
-        if self.drag_active != active:
-            self.drag_active = active
-            self.update()
-
-    def paintEvent(self, event):  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        rect = self.rect().adjusted(0, 0, -1, -1)
-        path = QPainterPath()
-        path.addRoundedRect(rect, self.radius, self.radius)
-        colors = palette()
-        p.fillPath(path, colors["card_drag"] if self.drag_active else colors["card"])
-        pen = QPen(colors["accent"] if self.drag_active else colors["border"],
-                   2 if self.drag_active else 1)
-        p.setPen(pen)
-        p.drawPath(path)
-
-
-# ============================================================ 语法高亮
-
-class EmptyState(QWidget):
-    """左侧没有内容时的引导页：打开 / 粘贴 / 示例 / 最近文件。"""
-
-    openRequested = Signal()
-    pasteRequested = Signal()
-    exampleRequested = Signal()
-    fileDropped = Signal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAcceptDrops(True)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(10)
-        lay.addStretch(1)
-
-        mark = CaptionLabel("{  }", self)
-        mark.setAlignment(Qt.AlignCenter)
-        mark.setTextColor(QColor(110, 110, 110), QColor(180, 180, 182))
-        font = mark.font()
-        font.setPointSize(28)
-        mark.setFont(font)
-        lay.addWidget(mark)
-
-        title = SubtitleLabel("把 JSON 放进来", self)
-        title.setAlignment(Qt.AlignCenter)
-        lay.addWidget(title)
-
-        hint = CaptionLabel("拖入文件、粘贴文本，或从最近打开的文件继续", self)
-        hint.setAlignment(Qt.AlignCenter)
-        hint.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
-        lay.addWidget(hint)
-
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addStretch(1)
-        btn_open = PrimaryPushButton("打开文件", self, FluentIcon.FOLDER)
-        btn_open.clicked.connect(self.openRequested)
-        btn_paste = PushButton("粘贴", self, FluentIcon.PASTE)
-        btn_paste.clicked.connect(self.pasteRequested)
-        btn_demo = PushButton("载入示例", self)
-        btn_demo.clicked.connect(self.exampleRequested)
-        for btn in (btn_open, btn_paste, btn_demo):
-            row.addWidget(btn)
-        row.addStretch(1)
-        lay.addLayout(row)
-
-        self.recent_box = QVBoxLayout()
-        self.recent_box.setSpacing(2)
-        self.recent_label = CaptionLabel("", self)
-        self.recent_label.setAlignment(Qt.AlignCenter)
-        self.recent_label.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
-        lay.addWidget(self.recent_label)
-        lay.addLayout(self.recent_box)
-        lay.addStretch(1)
-
-        self.ver_label = CaptionLabel(f"{APP_NAME} v{APP_VERSION} · 离线版", self)
-        self.ver_label.setAlignment(Qt.AlignCenter)
-        self.ver_label.setTextColor(QColor(150, 150, 150), QColor(132, 132, 134))
-        lay.addWidget(self.ver_label)
-
-    def set_recent(self, paths: list[str]) -> None:
-        while self.recent_box.count():
-            item = self.recent_box.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        self.recent_label.setText("最近打开" if paths else "")
-        for path in paths[:3]:
-            btn = TransparentToolButton(FluentIcon.HISTORY, self)
-            btn.setText(os.path.basename(path))
-            btn.setToolTip(path)
-            btn.setFixedHeight(26)
-            btn.clicked.connect(lambda _=False, p=path: self.fileDropped.emit(p))
-            self.recent_box.addWidget(btn, 0, Qt.AlignHCenter)
-
-    def dragEnterEvent(self, event):  # noqa: N802
-        if event.mimeData().hasUrls() and any(u.isLocalFile() for u in event.mimeData().urls()):
-            event.acceptProposedAction()
-
-    def dropEvent(self, event):  # noqa: N802
-        for url in event.mimeData().urls():
-            if url.isLocalFile():
-                self.fileDropped.emit(url.toLocalFile())
-                event.acceptProposedAction()
-                return
-
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        colors = palette()
-        pen = QPen(QColor(colors["border"]))
-        pen.setWidth(1)
-        pen.setStyle(Qt.DashLine)
-        p = QPainter(self)
-        p.setPen(pen)
-        p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 12, 12)
-
-
-class JsonHighlighter(QSyntaxHighlighter):
-    """单遍正则匹配：键 / 字符串 / 数字 / 字面量 / 标点，按块增量着色。"""
-
-    # 单行超过这个长度就不着色：压缩成一行的 JSON 动辄几 MB，
-    # 逐个 token setFormat 会让 QTextDocument 的布局时间指数级上涨。
-    # 20 KB 实测约 100 ms（可接受），再往上就明显卡了；4 KB 会把常见的
-    # 压缩接口响应也一并判死，打开小文件却没颜色，反而像功能坏了。
-    MAX_LINE_CHARS = 20000
-
-    PATTERN = QRegularExpression(
-        r'("(?:\\.|[^"\\])*")(\s*:)'          # 1 键（后面紧跟冒号）
-        r'|("(?:\\.|[^"\\])*")'                # 2 普通字符串
-        r'|\b(true|false|null)\b'              # 3 字面量
-        r'|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)' # 4 数字
-        r'|([{}\[\],:])'                       # 5 标点
-    )
-
-    def __init__(self, document: QTextDocument):
-        super().__init__(document)
-        self.colors = palette()
-        self._formats: dict[str, QTextCharFormat] = {}
-        self.enabled = True                 # 超大文本由编辑器置 False，跳过全文着色
-        self._build()
-
-    def _build(self) -> None:
-        self.colors = palette()
-        self._formats = {}
-        for name in ("key", "str", "num", "lit", "punct"):
-            fmt = QTextCharFormat()
-            fmt.setForeground(QColor(self.colors[name]))
-            self._formats[name] = fmt
-
-    def refresh(self) -> None:
-        self._build()
-        if self.enabled:
-            self.rehighlight()
-
-    def highlightBlock(self, text: str) -> None:  # noqa: N802
-        if not self.enabled or len(text) > self.MAX_LINE_CHARS:
-            return
-        it = self.PATTERN.globalMatch(text)
-        while it.hasNext():
-            m = it.next()
-            if m.capturedLength(1):
-                self.setFormat(m.capturedStart(1), m.capturedLength(1), self._formats["key"])
-            elif m.capturedLength(3):
-                self.setFormat(m.capturedStart(3), m.capturedLength(3), self._formats["str"])
-            elif m.capturedLength(4):
-                self.setFormat(m.capturedStart(4), m.capturedLength(4), self._formats["lit"])
-            elif m.capturedLength(5):
-                self.setFormat(m.capturedStart(5), m.capturedLength(5), self._formats["num"])
-            elif m.capturedLength(6):
-                self.setFormat(m.capturedStart(6), m.capturedLength(6), self._formats["punct"])
-
-
-# ============================================================ 代码编辑器（行号 + 查找 + 缩放）
-
-class LineNumberArea(QWidget):
-    def __init__(self, editor: "JsonCodeEditor"):
-        super().__init__(editor)
-        self._editor = editor
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(self._editor.gutter_width(), 0)
-
-    def mousePressEvent(self, event):  # noqa: N802
-        self._editor._gutter_clicked(event.position().y(), event.position().x())
-        super().mousePressEvent(event)
-
-    def paintEvent(self, event):  # noqa: N802
-        self._editor.paint_gutter(event)
-
-
-class JsonCodeEditor(QPlainTextEdit):
-    fileDropped = Signal(str)
-    dragActive = Signal(bool)
-    zoomChanged = Signal(int)
-    textDropped = Signal()              # 拖进来的不是文件：不插入，交给窗口提示
-
-    def __init__(self, parent=None, read_only=False):
-        super().__init__(parent)
-        self.setReadOnly(read_only)
-        self.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.setTabChangesFocus(False)
-        self.document().setDocumentMargin(10)
-        self.setAcceptDrops(True)
-        self.setFrameShape(QPlainTextEdit.NoFrame)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-
-        self._font_family = self._pick_font()
-        self._font_size = 11
-        self._apply_font()
-
-        self._matches: list[tuple[int, int, int]] = []
-        self._match_cursor = -1
-        self._match_sels: list = []          # 命中选区缓存，只在命中变化或换主题时重建
-        self._error_line = -1
-        self._issue_lines: set[int] = set()
-        self._highlighter = JsonHighlighter(self.document())
-        self._folds: dict[int, int] = {}          # 起始块 → 结束块（折叠区间）
-        self._bracket_pair: tuple[int, int] | None = None
-        self._bracket_timer = QTimer(self)
-        self._bracket_timer.setSingleShot(True)
-        self._bracket_timer.setInterval(110)
-        self._bracket_timer.timeout.connect(self._compute_bracket_pair)
-        self._preview_full_text: str | None = None   # 预览模式下未显示的全文
-        self.indent_guides = True
-
-        self._gutter_on = True
-        self._gutter = LineNumberArea(self)
-        self.blockCountChanged.connect(self._update_gutter_width)
-        self.updateRequest.connect(self._on_update_request)
-        self.cursorPositionChanged.connect(self._refresh_extra)
-        self.cursorPositionChanged.connect(self._schedule_bracket)
-        self.textChanged.connect(self._on_text_changed)
-        self._update_gutter_width()
-
-        self.setContextMenuPolicy(Qt.DefaultContextMenu)
-
-    # ---------------- 大文本
-    # 超过这个字符数就整体关掉语法高亮：多行大文件逐块着色也要十几秒，
-    # 单行压缩 JSON 更糟（每行几 MB，正则和 setFormat 都是超线性）。
-    HEAVY_TEXT_CHARS = 1_500_000
-    # 行号栏在超大文本上也要收起来：QPlainTextEdit 每次重排都要为几十万个
-    # block 算行号宽度，6.9 MB 单行实测能多花好几秒，而这么大的文件也没人
-    # 靠行号定位（查找/Ctrl+G 路径另算）。
-    GUTTER_TEXT_CHARS = 2_000_000
-
-    def setPlainText(self, text: str) -> None:  # noqa: N802
-        self._highlighter.enabled = len(text) <= self.HEAVY_TEXT_CHARS
-        self.set_gutter_visible(len(text) <= self.GUTTER_TEXT_CHARS)
-        self._folds.clear()
-        self._bracket_pair = None
-        # 大文本一次性灌进去，中间那几帧重排没必要
-        self.setUpdatesEnabled(False)
-        try:
-            super().setPlainText(text)
-        finally:
-            self.setUpdatesEnabled(True)
-
-    def set_gutter_visible(self, on: bool) -> None:
-        """行号栏开关：大文本关掉能省下可观的布局时间。"""
-        if getattr(self, "_gutter_on", True) == on:
-            return
-        self._gutter_on = on
-        self._gutter.setVisible(on)
-        self._update_gutter_width()
-        if on:
-            cr = self.contentsRect()
-            self._gutter.setGeometry(QRect(cr.left(), cr.top(), self.gutter_width(), cr.height()))
-        self._gutter.update()
-
-    def clear(self) -> None:  # noqa: N802
-        self._highlighter.enabled = True     # 清空后回到常规状态，别让高亮一直关着
-        self.set_gutter_visible(True)
-        self._folds.clear()
-        self._bracket_pair = None
-        super().clear()
-
-    # ---------------- 字体
-    @staticmethod
-    def _pick_font() -> str:
-        families = set(QFontDatabase.families())
-        for name in ("Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas",
-                     "Sarasa Mono SC", "Microsoft YaHei UI"):
-            if name in families:
-                return name
-        return "Courier New"
-
-    def _apply_font(self) -> None:
-        f = QFont(self._font_family, self._font_size)
-        f.setStyleStrategy(QFont.PreferAntialias)
-        self.setFont(f)
-        self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * 4)
-
-    def set_font_size(self, size: int) -> None:
-        size = max(8, min(24, size))
-        if size != self._font_size:
-            self._font_size = size
-            self._apply_font()
-            self._update_gutter_width()
-            self.zoomChanged.emit(size)
-
-    def font_size(self) -> int:
-        return self._font_size
-
-    def wheelEvent(self, event):  # noqa: N802
-        if event.modifiers() & Qt.ControlModifier:
-            delta = 1 if event.angleDelta().y() > 0 else -1
-            self.set_font_size(self._font_size + delta)
-            event.accept()
-            return
-        super().wheelEvent(event)
-
-    # ---------------- 行号栏
-    def gutter_width(self) -> int:
-        digits = max(3, len(str(max(1, self.blockCount()))))
-        return 24 + self.fontMetrics().horizontalAdvance("9") * digits
-
-    def _update_gutter_width(self, *_) -> None:
-        if not self._gutter_on:
-            self.setViewportMargins(0, 0, 0, 0)
-            return
-        self.setViewportMargins(self.gutter_width(), 0, 0, 0)
-
-    def _on_update_request(self, rect: QRect, dy: int) -> None:
-        if not self._gutter_on:
-            return
-        if dy:
-            self._gutter.scroll(0, dy)
-        else:
-            self._gutter.update(0, rect.y(), self._gutter.width(), rect.height())
-        if rect.contains(self.viewport().rect()):
-            self._update_gutter_width()
-
-    def resizeEvent(self, event):  # noqa: N802
-        super().resizeEvent(event)
-        if not self._gutter_on:
-            return
-        cr = self.contentsRect()
-        self._gutter.setGeometry(QRect(cr.left(), cr.top(), self.gutter_width(), cr.height()))
-
-    def paint_gutter(self, event) -> None:
-        colors = palette()
-        p = QPainter(self._gutter)
-        p.fillRect(event.rect(), QColor(0, 0, 0, 0))
-        p.setFont(self.font())
-
-        block = self.firstVisibleBlock()
-        number = block.blockNumber()
-        offset = self.contentOffset()
-        top = self.blockBoundingGeometry(block).translated(offset).top()
-        bottom = top + self.blockBoundingRect(block).height()
-        cur_block = self.textCursor().blockNumber()
-        width = self._gutter.width() - 6
-
-        while block.isValid() and top <= event.rect().bottom():
-            if block.isVisible() and bottom >= event.rect().top():
-                p.setPen(QColor(colors["gutter_cur"] if number == cur_block else colors["gutter"]))
-                p.drawText(12, int(top), width - 12, int(self.fontMetrics().height()),
-                           Qt.AlignRight, str(number + 1))
-                if self._is_foldable(block):
-                    # 折叠标记：展开 ▾ / 收起 ▸。用三角形而不是字符，避免字体缺字
-                    folded = number in self._folds
-                    cy = top + self.fontMetrics().height() / 2
-                    path = QPainterPath()
-                    if folded:
-                        path.moveTo(4, cy - 4)
-                        path.lineTo(10, cy)
-                        path.lineTo(4, cy + 4)
-                    else:
-                        path.moveTo(4, cy - 4)
-                        path.lineTo(10, cy - 4)
-                        path.lineTo(7, cy + 1)
-                    path.closeSubpath()
-                    p.fillPath(path, QColor(colors["gutter"]))
-            block = block.next()
-            top = bottom
-            bottom = top + self.blockBoundingRect(block).height()
-            number += 1
-
-    # ---------------- 高亮叠加（当前行 / 查找 / 错误行）
-    def _refresh_extra(self) -> None:
-        sels = []
-        colors = palette()
-        cur = self.textCursor()
-        if not cur.hasSelection():
-            block = cur.block()
-            sel = self._make_full_line_selection(block, colors["line"])
-            if sel is not None:
-                sels.append(sel)
-
-        # 错误行
-        if self._error_line >= 0:
-            block = self.document().findBlockByNumber(self._error_line)
-            sel = self._make_full_line_selection(block, colors["error"])
-            if sel is not None:
-                sels.insert(0, sel)
-
-        # 修复报告标记行
-        for line in sorted(self._issue_lines):
-            block = self.document().findBlockByNumber(line)
-            sel = self._make_full_line_selection(block, colors["warn"])
-            if sel is not None:
-                sels.insert(0, sel)
-
-        # 查找命中（缓存好的，光标移动时不必重建上千个选区）
-        sels.extend(self._match_sels)
-        if 0 <= self._match_cursor < len(self._matches):
-            block_no, start, length = self._matches[self._match_cursor]
-            block = self.document().findBlockByNumber(block_no)
-            if block.isValid():
-                sel = QTextEditExtraSelection()
-                sel.cursor = QTextCursor(block)
-                sel.cursor.setPosition(block.position() + start)
-                sel.cursor.setPosition(block.position() + start + length, QTextCursor.KeepAnchor)
-                sel.format.setBackground(colors["find_cur"])
-                sels.append(sel)
-
-        # 括号匹配：光标旁的括号和它的另一半加粗描边
-        if self._bracket_pair and not cur.hasSelection():
-            for pos in self._bracket_pair:
-                cursor = QTextCursor(self.document())
-                cursor.setPosition(min(pos, self.document().characterCount() - 1))
-                cursor.movePosition(QTextCursor.Right, QTextCursor.KeepAnchor, 1)
-                sel = QTextEditExtraSelection()
-                sel.cursor = cursor
-                sel.format.setBackground(colors["sel"])
-                sel.format.setFontWeight(QFont.Bold)
-                sels.append(sel)
-
-        self.setExtraSelections(sels)
-
-    def _rebuild_match_sels(self) -> None:
-        """只在命中集合变化或切换主题后重建，构造 QTextCursor 很贵。"""
-        colors = palette()
-        doc = self.document()
-        sels = []
-        for block_no, start, length in self._matches:
-            block = doc.findBlockByNumber(block_no)
-            if not block.isValid():
-                continue
-            sel = QTextEditExtraSelection()
-            sel.cursor = QTextCursor(block)
-            sel.cursor.setPosition(block.position() + start)
-            sel.cursor.setPosition(block.position() + start + length, QTextCursor.KeepAnchor)
-            sel.format.setBackground(colors["find"])
-            sels.append(sel)
-        self._match_sels = sels
-
-    def _make_full_line_selection(self, block, color: QColor):
-        if not block.isValid():
-            return None
-        sel = QTextEditExtraSelection()
-        sel.cursor = QTextCursor(block)
-        sel.format.setBackground(color)
-        sel.format.setProperty(QTextFormat.FullWidthSelection, True)
-        return sel
-
-    def _on_text_changed(self) -> None:
-        if self._error_line >= 0:
-            self._error_line = -1
-        if self._issue_lines:
-            self._issue_lines = set()
-        if self._folds:
-            # 文本变了，原来的折叠区间可能已经不成立，全部展开重来
-            self.unfold_all()
-        self._bracket_pair = None
-        if self._matches:
-            self.clear_find()
-
-    # ---------------- 查找
-    def set_find_query(self, query: str, case: bool = False, whole: bool = False,
-                       regex: bool = False) -> int:
-        """返回命中数；正则写错时抛 ValueError，由调用方显示原因。"""
-        self._matches = []
-        self._match_cursor = -1
-        if query:
-            doc = self.document()
-            block = doc.firstBlock()
-            if regex or whole:
-                pattern = query if regex else re.escape(query)
-                if whole:
-                    pattern = rf"(?<![0-9A-Za-z_]){pattern}(?![0-9A-Za-z_])"
-                flags = 0 if case else re.IGNORECASE
-                try:
-                    rx = re.compile(pattern, flags)
-                except re.error as exc:
-                    raise ValueError(f"正则有误：{exc}") from exc
-                while block.isValid():
-                    text = block.text()
-                    for match in rx.finditer(text):
-                        if match.end() > match.start():
-                            self._matches.append((block.blockNumber(), match.start(),
-                                                  match.end() - match.start()))
-                    block = block.next()
-            else:
-                while block.isValid():
-                    text = block.text()
-                    haystack = text if case else text.casefold()
-                    needle = query if case else query.casefold()
-                    start = haystack.find(needle)
-                    while start != -1:
-                        self._matches.append((block.blockNumber(), start, len(query)))
-                        start = haystack.find(needle, start + max(1, len(query)))
-                    block = block.next()
-        self._rebuild_match_sels()
-        if self._matches:
-            self._match_cursor = 0
-            self._goto_current_match()
-        else:
-            self._refresh_extra()
-        return len(self._matches)
-
-    def match_count(self) -> int:
-        return len(self._matches)
-
-    def current_match(self) -> int:
-        return self._match_cursor + 1 if self._matches else 0
-
-    def goto_match_index(self, index: int) -> None:
-        if not self._matches:
-            return
-        self._match_cursor = index % len(self._matches)
-        self._goto_current_match()
-
-    def clear_find(self) -> None:
-        self._matches = []
-        self._match_cursor = -1
-        self._match_sels = []
-        self._refresh_extra()
-
-    def find_next(self, step: int = 1) -> bool:
-        if not self._matches:
-            return False
-        self._match_cursor = (self._match_cursor + step) % len(self._matches)
-        self._goto_current_match()
-        return True
-
-    def _goto_current_match(self) -> None:
-        if not self._matches:
-            return
-        block_no, start, length = self._matches[self._match_cursor]
-        block = self.document().findBlockByNumber(block_no)
-        cursor = QTextCursor(block)
-        cursor.setPosition(block.position() + start)
-        cursor.setPosition(block.position() + start + length, QTextCursor.KeepAnchor)
-        self.setTextCursor(cursor)
-        self.centerCursor()
-        self._refresh_extra()
-
-    # ---------------- 错误定位
-    def mark_error_line(self, line_no: int | None) -> None:
-        self._error_line = (line_no - 1) if line_no and line_no > 0 else -1
-        if self._error_line >= 0:
-            block = self.document().findBlockByNumber(self._error_line)
-            if block.isValid():
-                cursor = QTextCursor(block)
-                self.setTextCursor(cursor)
-                self.centerCursor()
-        self._refresh_extra()
-
-    def mark_issue_lines(self, lines: list[int]) -> None:
-        """把修复报告里的问题行整体标成橙色。"""
-        self._issue_lines = {n for n in lines if n >= 0}
-        self._refresh_extra()
-
-    def jump_to_line(self, index: int) -> None:
-        block = self.document().findBlockByNumber(max(0, index))
-        if block.isValid():
-            cursor = QTextCursor(block)
-            self.setTextCursor(cursor)
-            self.centerCursor()
-
-    # ---------------- 折叠
-    @staticmethod
-    def _is_foldable(block) -> bool:
-        text = block.text().rstrip().rstrip(",")
-        return bool(text) and text[-1] in "{["
-
-    def _fold_end(self, block_no: int) -> int | None:
-        """从这一行的开括号往后数到配对的闭括号，返回结束块号。"""
-        block = self.document().findBlockByNumber(block_no)
-        if not block.isValid():
-            return None
-        line = block.text()
-        idx = max(line.rfind("{"), line.rfind("["))
-        if idx < 0:
-            return None
-        whole = self.document().toPlainText()
-        pos = block.position() + idx
-        opening = whole[pos]
-        closing = "}" if opening == "{" else "]"
-        depth = 0
-        in_str = False
-        esc = False
-        for i in range(pos, len(whole)):
-            ch = whole[i]
-            if in_str:
-                if esc:
-                    esc = False
-                elif ch == "\\":
-                    esc = True
-                elif ch == '"':
-                    in_str = False
-                continue
-            if ch == '"':
-                in_str = True
-            elif ch == opening:
-                depth += 1
-            elif ch == closing:
-                depth -= 1
-                if depth == 0:
-                    end = self.document().findBlock(i).blockNumber()
-                    return end if end > block_no else None
-        return None
-
-    def toggle_fold(self, block_no: int) -> None:
-        if block_no in self._folds:
-            end = self._folds.pop(block_no)
-            for number in range(block_no + 1, end + 1):
-                block = self.document().findBlockByNumber(number)
-                if block.isValid():
-                    block.setVisible(True)
-        else:
-            end = self._fold_end(block_no)
-            if end is None:
-                return
-            self._folds[block_no] = end
-            for number in range(block_no + 1, end + 1):
-                block = self.document().findBlockByNumber(number)
-                if block.isValid():
-                    block.setVisible(False)
-        self.viewport().update()
-        self._gutter.update()
-        self._refresh_extra()
-
-    def fold_all(self) -> None:
-        for number in range(self.blockCount()):
-            block = self.document().findBlockByNumber(number)
-            if not block.isValid() or not block.isVisible():
-                continue
-            if number not in self._folds and self._is_foldable(block):
-                self.toggle_fold(number)
-
-    def unfold_all(self) -> None:
-        if not self._folds:
-            return
-        for start, end in list(self._folds.items()):
-            for number in range(start + 1, end + 1):
-                block = self.document().findBlockByNumber(number)
-                if block.isValid():
-                    block.setVisible(True)
-        self._folds.clear()
-        self.viewport().update()
-        self._gutter.update()
-        self._refresh_extra()
-
-    def _gutter_clicked(self, y: float, x: float) -> None:
-        block = self.cursorForPosition(QPoint(2, int(y))).block()
-        if not block.isValid():
-            return
-        if x <= 14 and self._is_foldable(block):
-            self.toggle_fold(block.blockNumber())
-        else:
-            self.jump_to_line(block.blockNumber())
-
-    # ---------------- 括号匹配
-    def _schedule_bracket(self) -> None:
-        if len(self.toPlainText()) > 800_000:
-            self._bracket_pair = None
-            return
-        self._bracket_timer.start()
-
-    def _compute_bracket_pair(self) -> None:
-        pair = self._find_bracket_pair()
-        if pair != self._bracket_pair:
-            self._bracket_pair = pair
-            self._refresh_extra()
-
-    def _find_bracket_pair(self) -> tuple[int, int] | None:
-        text = self.toPlainText()
-        if not text:
-            return None
-        pos = self.textCursor().position()
-        for candidate in (pos, pos - 1):
-            if 0 <= candidate < len(text) and text[candidate] in "{}[]":
-                opening = text[candidate] in "{["
-                other = self._scan_bracket(text, candidate, text[candidate], opening)
-                if other is not None:
-                    return (candidate, other) if candidate < other else (other, candidate)
-        return None
-
-    @staticmethod
-    def _scan_bracket(text: str, pos: int, bracket: str, forward: bool) -> int | None:
-        pairs = {"{": "}", "}": "{", "[": "]", "]": "["}
-        target = pairs[bracket]
-        depth = 0
-        i = pos
-        step = 1 if forward else -1
-        # 找配对时先粗扫；字符串里的括号用「从行首数引号」的方式排除太贵，
-        # 这里只跳过转义引号，对正常 JSON 足够，极端文本最多匹配错一次。
-        while 0 <= i < len(text):
-            ch = text[i]
-            if ch == bracket:
-                depth += 1
-            elif ch == target:
-                depth -= 1
-                if depth == 0:
-                    return i
-            i += step
-        return None
-
-    # ---------------- 缩进参考线
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        if not self.indent_guides or self.blockCount() > 20_000:
-            return
-        colors = palette()
-        guide = QColor(colors["gutter"])
-        guide.setAlpha(45)
-        p = QPainter(self.viewport())
-        p.setPen(QPen(guide, 1))
-        block = self.firstVisibleBlock()
-        offset = self.contentOffset()
-        margin = self.document().documentMargin()
-        space = self.fontMetrics().horizontalAdvance(" ")
-        bottom = event.rect().bottom()
-        while block.isValid():
-            geo = self.blockBoundingGeometry(block).translated(offset)
-            if geo.top() > bottom:
-                break
-            if block.isVisible():
-                text = block.text()
-                indent = len(text) - len(text.lstrip(" "))
-                tabs = len(text) - len(text.lstrip("\t"))
-                depth = indent + tabs * 4
-                if depth >= 4:
-                    top = int(geo.top()) + 2
-                    height = int(self.blockBoundingRect(block).height()) - 2
-                    for level in range(1, depth // 4 + 1):
-                        x = int(offset.x() + margin + level * 4 * space) + 1
-                        if 0 < x < self.viewport().width():
-                            p.drawLine(x, top, x, top + height)
-            block = block.next()
-        p.end()
-
-    # ---------------- 滚动位置
-    def scroll_state(self) -> dict:
-        return {"v": self.verticalScrollBar().value(),
-                "h": self.horizontalScrollBar().value()}
-
-    def restore_scroll(self, state: dict | None) -> None:
-        if not state:
-            return
-        self.verticalScrollBar().setValue(int(state.get("v") or 0))
-        self.horizontalScrollBar().setValue(int(state.get("h") or 0))
-
-    # ---------------- 拖放
-    def dragEnterEvent(self, event):  # noqa: N802
-        mime = event.mimeData()
-        if mime.hasUrls() and any(u.isLocalFile() for u in mime.urls()):
-            event.acceptProposedAction()
-            self.dragActive.emit(True)
-        else:
-            # 纯文本拖进来会被插到光标处，把 JSON 弄成半截，干脆不接
-            event.ignore()
-
-    def dragLeaveEvent(self, event):  # noqa: N802
-        self.dragActive.emit(False)
-        super().dragLeaveEvent(event)
-
-    def dropEvent(self, event):  # noqa: N802
-        self.dragActive.emit(False)
-        mime = event.mimeData()
-        urls = mime.urls()
-        if urls and urls[0].isLocalFile():
-            self.fileDropped.emit(urls[0].toLocalFile())
-            event.acceptProposedAction()
-            return
-        event.ignore()
-        self.textDropped.emit()
-
-    # ---------------- 右键菜单
-    def copy_as_format(self, kind: str) -> None:
-        """按指定格式复制；选中的片段优先，取不到对象时只放行纯文本格式。"""
-        cursor = self.textCursor()
-        selected = cursor.selection().toPlainText() if cursor.hasSelection() else ""
-        text = selected or (self._preview_full_text if self._preview_full_text is not None
-                            else self.toPlainText())
-        try:
-            obj = json.loads(text)
-        except (ValueError, TypeError):
-            obj = None
-        if obj is None and kind != "escaped":
-            self._report_copy("这段内容不是完整 JSON，只能「转义字符串」")
-            return
-        if kind == "sql" and isinstance(obj, dict):
-            obj = [obj]                     # 单个对象也当一行，省得先手动套成数组
-        try:
-            out = copy_as(kind, obj, text)
-        except Exception as exc:  # noqa: BLE001 - 生成失败不该把界面拖下去
-            self._report_copy(f"{COPY_AS[kind][0]} 生成失败：{str(exc)[:80]}")
-            return
-        QApplication.clipboard().setText(out)
-        label = COPY_AS.get(kind, ("复制", None))[0]
-        self._report_copy(f"已复制为 {label} · {len(out):,} 字符")
-
-    def _report_copy(self, message: str) -> None:
-        """对话框可能没有状态栏，优先交给主窗口的 toast，否则退化成标题提示。"""
-        win = self.window()
-        if hasattr(win, "_toast"):
-            ok = not any(w in message for w in ("失败", "只能", "不是"))
-            win._toast("success" if ok else "warning", "复制为", message, 2400)
-            return
-        QApplication.beep()
-
-    def contextMenuEvent(self, event):  # noqa: N802
-        menu = qf.RoundMenu(self)
-        act_copy = QAction("复制", self)
-        act_copy.setShortcut(QKeySequence.Copy)
-        act_copy.triggered.connect(self.copy)
-        act_copy.setEnabled(self.textCursor().hasSelection())
-        menu.addAction(act_copy)
-
-        act_all = QAction("复制全部", self)
-        act_all.triggered.connect(lambda: QApplication.clipboard().setText(self.toPlainText()))
-        menu.addAction(act_all)
-
-        if self._preview_full_text is not None:
-            act_full = QAction("复制全文（含预览外内容）", self)
-            act_full.triggered.connect(
-                lambda: QApplication.clipboard().setText(self._preview_full_text or ""))
-            menu.addAction(act_full)
-
-        # 复制为：把 JSON 变成别的语言能直接粘的形态（Python 字面量 / SQL / 转义串）
-        sub_copy_as = qf.RoundMenu("复制为", self)
-        for key, (label, _fn) in COPY_AS.items():
-            act = QAction(label, self)
-            act.triggered.connect(lambda _checked=False, k=key: self.copy_as_format(k))
-            sub_copy_as.addAction(act)
-        menu.addMenu(sub_copy_as)
-
-        block = self.cursorForPosition(event.pos()).block()
-        if self._is_foldable(block):
-            folded = block.blockNumber() in self._folds
-            act_fold = QAction("展开此段" if folded else "折叠此段", self)
-            act_fold.triggered.connect(lambda: self.toggle_fold(block.blockNumber()))
-            menu.addAction(act_fold)
-        act_fold_all = QAction("折叠全部", self)
-        act_fold_all.triggered.connect(self.fold_all)
-        menu.addAction(act_fold_all)
-        act_unfold = QAction("展开全部", self)
-        act_unfold.triggered.connect(self.unfold_all)
-        menu.addAction(act_unfold)
-
-        act_select = QAction("全选", self)
-        act_select.triggered.connect(self.selectAll)
-        menu.addAction(act_select)
-
-        if not self.isReadOnly():
-            act_clear = QAction("清空", self)
-            act_clear.triggered.connect(self.clear)
-            menu.addAction(act_clear)
-
-        menu.exec(event.globalPos())
-
-
-class Metric(QWidget):
-    clicked = Signal()
-
-    def __init__(self, title: str, parent=None):
-        super().__init__(parent)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(2)
-        self.value = BodyLabel("—", self)
-        self.value.setStyleSheet("font-size: 18px; font-weight: 600;")
-        self.caption = CaptionLabel(title, self)
-        self.caption.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
-        lay.addWidget(self.value)
-        lay.addWidget(self.caption)
-        self.setMinimumWidth(78)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def set_value(self, text: str) -> None:
-        self.value.setText(text)
-
-    def set_hint(self, text: str) -> None:
-        """提示挂到整块和两个子标签上，鼠标悬停时才能看到。"""
-        for widget in (self, self.value, self.caption):
-            widget.setToolTip(text)
-
-    def mouseReleaseEvent(self, event):  # noqa: N802
-        if event.button() == Qt.LeftButton:
-            self.clicked.emit()
-        super().mouseReleaseEvent(event)
-
-
-# ============================================================ 字段选择对话框
-
-class IssueRow(QWidget):
-    """修复报告里的一行：行号 + 说明 + 处理结果，点击跳到原文对应行。"""
-
-    clicked = Signal(int)
-
-    def __init__(self, issue, parent=None):
-        super().__init__(parent)
-        self._line = issue.line
-        row = QHBoxLayout(self)
-        row.setContentsMargins(2, 3, 2, 3)
-        row.setSpacing(8)
-
-        badge = CaptionLabel(f"第 {issue.line} 行" if issue.line > 0 else issue.kind, self)
-        badge.setFixedWidth(62)
-        badge.setTextColor(QColor(0, 103, 192), QColor(121, 184, 255))
-        row.addWidget(badge)
-
-        message = BodyLabel(issue.message if len(issue.message) <= 52 else issue.message[:52] + "…",
-                            self)
-        row.addWidget(message, 1)
-
-        action = issue.action if len(issue.action) <= 26 else issue.action[:26] + "…"
-        result = CaptionLabel(("✓ " if issue.fixed else "✗ ") + action, self)
-        if issue.fixed:
-            result.setTextColor(QColor(22, 140, 70), QColor(110, 200, 140))
-        else:
-            result.setTextColor(QColor(190, 40, 40), QColor(240, 130, 130))
-        row.addWidget(result)
-
-        self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip(f"第 {issue.line} 行第 {issue.col} 列 · {issue.kind}")
-
-    def mouseReleaseEvent(self, event):  # noqa: N802
-        if event.button() == Qt.LeftButton and self._line > 0:
-            self.clicked.emit(self._line - 1)
-        super().mouseReleaseEvent(event)
-
-
-class FieldDialog(MessageBoxBase):
-    def __init__(self, fields: list[str], selected: list[str] | None, parent=None):
-        super().__init__(parent)
-        self.titleLabel = SubtitleLabel("选择要保留的字段", self)
-        self.viewLayout.addWidget(self.titleLabel)
-
-        self.hint = CaptionLabel(f"共 {len(fields)} 个字段，勾选后仅保留勾选字段；全选等于不筛选", self)
-        self.hint.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
-        self.viewLayout.addWidget(self.hint)
-
-        bar = QHBoxLayout()
-        bar.setSpacing(8)
-        for text, handler in (("全选", self._check_all), ("全不选", self._uncheck_all), ("反选", self._invert)):
-            btn = PushButton(text, self)
-            btn.clicked.connect(handler)
-            bar.addWidget(btn)
-        bar.addStretch(1)
-        self.viewLayout.addLayout(bar)
-
-        self.scroll = SmoothScrollArea(self)
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFixedHeight(380)
-        holder = QWidget()
-        holder.setStyleSheet("background: transparent;")
-        grid = QVBoxLayout(holder)
-        grid.setContentsMargins(4, 4, 4, 4)
-        grid.setSpacing(2)
-        self._boxes: list[CheckBox] = []
-        chosen = set(selected) if selected else None
-        for name in fields:
-            box = CheckBox(name, holder)
-            box.setChecked(True if chosen is None else name in chosen)
-            self._boxes.append(box)
-            grid.addWidget(box)
-        grid.addStretch(1)
-        self.scroll.setWidget(holder)
-        self.viewLayout.addWidget(self.scroll)
-
-        self.yesButton.setText("应用筛选")
-        self.cancelButton.setText("取消")
-        self.setMinimumWidth(460)
-
-    def _check_all(self):
-        for b in self._boxes:
-            b.setChecked(True)
-
-    def _uncheck_all(self):
-        for b in self._boxes:
-            b.setChecked(False)
-
-    def _invert(self):
-        for b in self._boxes:
-            b.setChecked(not b.isChecked())
-
-    def selected_fields(self) -> list[str] | None:
-        names = [b.text() for b in self._boxes if b.isChecked()]
-        if len(names) == len(self._boxes):
-            return None
-        return names
-
-
-class DiscardDialog(MessageBoxBase):
-    """关闭标签前的确认：内容只在内存里，关掉就没了，所以必须问一句。"""
-
-    def __init__(self, title: str, detail: str, parent=None):
-        super().__init__(parent)
-        self.titleLabel = SubtitleLabel("丢弃这一页的内容？", self)
-        self.viewLayout.addWidget(self.titleLabel)
-
-        body = BodyLabel(f"「{title}」里的内容还没有存成文件，关闭后无法撤销。", self)
-        body.setWordWrap(True)
-        self.viewLayout.addWidget(body)
-
-        if detail:
-            hint = CaptionLabel(detail, self)
-            hint.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
-            hint.setWordWrap(True)
-            self.viewLayout.addWidget(hint)
-
-        self.yesButton.setText("关闭，不保存")
-        self.cancelButton.setText("留下")
-        self.setMinimumWidth(420)
-
-
-# ============================================================ 对比对话框
-
-_DIALOG_HOLDER = None
-
-
-def _dialog_parent(parent):
-    """
-    给 MessageBoxBase 找个能用的 parent。
-
-    MaskDialogBase.__init__ 里直接 self.setGeometry(0, 0, parent.width(), parent.height())，
-    parent 为 None 时抛 AttributeError: 'NoneType' object has no attribute 'width'。
-    """
-    if parent is not None:
-        return parent
-    active = QApplication.activeWindow()
-    if active is not None:
-        return active
-    global _DIALOG_HOLDER
-    if _DIALOG_HOLDER is None:          # 兜底：不可见的等屏窗口，只为了给出合理尺寸
-        holder = QWidget()
-        holder.setObjectName("jbDialogHolder")
-        holder.setAttribute(Qt.WA_DontShowOnScreen, True)
-        screen = QApplication.primaryScreen()
-        if screen is not None:
-            holder.setGeometry(screen.availableGeometry())
-        _DIALOG_HOLDER = holder
-    return _DIALOG_HOLDER
-
-
-class AboutDialog(MessageBoxBase):
-    """版本与运行环境。报问题时点一下就能把整段信息复制出去。"""
-
-    def __init__(self, parent=None):
-        super().__init__(_dialog_parent(parent))
-        self.setWindowTitle(f"关于 {APP_NAME}")
-        self.widget.setMinimumWidth(580)
-
-        lay = QVBoxLayout()
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-
-        title = SubtitleLabel(APP_TITLE, self)
-        font = title.font()
-        font.setPointSize(18)
-        font.setBold(True)
-        title.setFont(font)
-        lay.addWidget(title)
-
-        hint = CaptionLabel("离线 JSON 工具 · 解析、美化、查询都在本机完成，不联网、不上传", self)
-        hint.setTextColor(QColor(105, 105, 105), QColor(178, 178, 180))
-        lay.addWidget(hint)
-
-        self.info = QPlainTextEdit(self)
-        self.info.setReadOnly(True)
-        self.info.setLineWrapMode(QPlainTextEdit.NoWrap)
-        mono = QFont("Cascadia Mono", 10)
-        mono.setStyleHint(QFont.Monospace)
-        self.info.setFont(mono)
-        self.info.setFixedHeight(176)
-        self.info.setPlainText(self.report_text())
-        lay.addWidget(self.info)
-
-        self.viewLayout.addLayout(lay)
-        self.yesButton.setText("复制版本信息")
-        self.cancelButton.setText("关闭")
-        # 复制不该顺手把窗口关掉，先摘掉 MessageBoxBase 默认的「确定即关闭」
-        try:
-            self.yesButton.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-        self.yesButton.clicked.connect(self.copy_report)
-
-    @staticmethod
-    def report_text() -> str:
-        frozen = bool(getattr(sys, "frozen", False))
-        app_dir = os.path.dirname(sys.executable if frozen else os.path.abspath(__file__))
-        rows = [
-            ("版本", APP_VERSION),
-            ("运行时", f"Python {platform.python_version()} · {platform.architecture()[0]}"),
-            ("界面库", f"PySide6 {qVersion()} · Fluent-Widgets {getattr(qf, '__version__', '?')}"),
-            ("系统", platform.platform()),
-            ("程序目录", app_dir),
-            ("设置目录", SETTINGS_DIR),
-        ]
-        return "\n".join(f"{name}：{value}" for name, value in rows)
-
-    def copy_report(self) -> None:
-        QApplication.clipboard().setText(self.report_text())
-        self.yesButton.setText("已复制")
-        QTimer.singleShot(1400, lambda: self.yesButton.setText("复制版本信息"))
-
-
-class CommandPalette(MessageBoxBase):
-    """Ctrl+K：搜动作，回车执行。比在十几个按钮里找快得多。"""
-
-    def __init__(self, actions: list[tuple], parent=None):
-        super().__init__(_dialog_parent(parent))
-        self.setWindowTitle("命令面板")
-        self.widget.setFixedSize(600, 440)
-        self._actions = actions
-        self._pending = None
-
-        lay = QVBoxLayout()
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-        self.edit = SearchLineEdit(self)
-        self.edit.setPlaceholderText("输入动作名，例如「YAML」「批量」「折叠」")
-        self.edit.setClearButtonEnabled(True)
-        self.edit.textChanged.connect(self._filter)
-        self.edit.returnPressed.connect(self._run_first)
-        lay.addWidget(self.edit)
-
-        self.list = QListWidget(self)
-        self.list.setStyleSheet(
-            "QListWidget { border: 0; background: transparent; }"
-            "QListWidget::item { height: 34px; padding: 0 8px; border-radius: 6px; }")
-        self.list.itemActivated.connect(lambda _item: self._run_selected())
-        self.list.itemClicked.connect(lambda _item: self._run_selected())
-        lay.addWidget(self.list, 1)
-
-        hint = CaptionLabel("↑↓ 选择 · 回车执行 · Esc 关闭", self)
-        hint.setTextColor(QColor(110, 110, 110), QColor(180, 180, 182))
-        lay.addWidget(hint)
-
-        self.viewLayout.addLayout(lay)
-        self.yesButton.hide()
-        self.cancelButton.hide()
-        self._filter("")
-
-    def _filter(self, text: str) -> None:
-        needle = (text or "").strip().casefold()
-        self.list.clear()
-        for title, category, shortcut, callback in self._actions:
-            haystack = f"{title} {category} {shortcut}".casefold()
-            if needle and needle not in haystack:
-                continue
-            label = title if not shortcut else f"{title}    {shortcut}"
-            item = QListWidgetItem(label)
-            item.setToolTip(f"{category} · {shortcut}" if shortcut else category)
-            item.setData(Qt.UserRole, callback)
-            self.list.addItem(item)
-            if self.list.count() >= 60:
-                break
-        if self.list.count():
-            self.list.setCurrentRow(0)
-
-    def _run_first(self) -> None:
-        if self.list.count():
-            self.list.setCurrentRow(0)
-            self._run_selected()
-
-    def _run_selected(self) -> None:
-        item = self.list.currentItem()
-        if item is None:
-            return
-        self._pending = item.data(Qt.UserRole)
-        self.accept()
-        if self._pending is not None:
-            QTimer.singleShot(0, self._pending)
-
-
-class GotoLineDialog(MessageBoxBase):
-    def __init__(self, total: int, parent=None):
-        super().__init__(_dialog_parent(parent))
-        self.setWindowTitle("跳到行")
-        self.widget.setFixedSize(420, 170)
-        self.line_no = 0
-        self._total = max(1, total)
-        self._ok = False
-        lay = QVBoxLayout()
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-        lay.addWidget(CaptionLabel(f"共 {self._total:,} 行", self))
-        self.edit = LineEdit(self)
-        self.edit.setPlaceholderText("行号，例如 120")
-        self.edit.returnPressed.connect(self._confirm)
-        lay.addWidget(self.edit)
-        self.hint = CaptionLabel("", self)
-        self.hint.setTextColor(QColor(190, 40, 40), QColor(240, 130, 130))
-        lay.addWidget(self.hint)
-        self.viewLayout.addLayout(lay)
-        self.yesButton.setText("跳转")
-        self.cancelButton.setText("取消")
-
-    def _confirm(self) -> None:
-        text = self.edit.text().strip()
-        if not text.isdigit():
-            self.hint.setText("请输入数字行号")
-            return
-        line = max(1, min(self._total, int(text)))
-        self.line_no = line - 1
-        self._ok = True
-        self.accept()
-
-    def validate(self) -> bool:  # noqa: A003 - qfluentwidgets 的约定
-        self._confirm()
-        return self._ok
-
-
-class ReplaceDialog(MessageBoxBase):
-    """正则替换 + 预演。先看命中样例，再决定要不要真的写回去。"""
-
-    applied = Signal(int)
-
-    def __init__(self, editor: JsonCodeEditor, initial: str = "", parent=None):
-        super().__init__(_dialog_parent(parent))
-        self.setWindowTitle("查找与替换")
-        self.widget.setMinimumSize(760, 520)
-        self._editor = editor
-        self._matches: list[tuple[int, int, str]] = []
-
-        lay = QVBoxLayout()
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-
-        row1 = QHBoxLayout()
-        row1.setSpacing(8)
-        row1.addWidget(CaptionLabel("查找", self))
-        self.edit_find = LineEdit(self)
-        self.edit_find.setText(initial)
-        self.edit_find.setClearButtonEnabled(True)
-        row1.addWidget(self.edit_find, 1)
-        row1.addWidget(CaptionLabel("替换为", self))
-        self.edit_repl = LineEdit(self)
-        self.edit_repl.setPlaceholderText("正则模式下可用 \\1 引用分组")
-        row1.addWidget(self.edit_repl, 1)
-        lay.addLayout(row1)
-
-        row2 = QHBoxLayout()
-        row2.setSpacing(12)
-        self.chk_case = CheckBox("区分大小写", self)
-        self.chk_whole = CheckBox("全词匹配", self)
-        self.chk_regex = CheckBox("正则", self)
-        for box in (self.chk_case, self.chk_whole, self.chk_regex):
-            row2.addWidget(box)
-        row2.addStretch(1)
-        self.btn_preview = PushButton("预演", self)
-        self.btn_preview.clicked.connect(self.preview)
-        self.btn_apply = PrimaryPushButton("全部替换", self)
-        self.btn_apply.clicked.connect(self.apply)
-        row2.addWidget(self.btn_preview)
-        row2.addWidget(self.btn_apply)
-        lay.addLayout(row2)
-
-        self.lbl = CaptionLabel("输入查找内容后点「预演」", self)
-        lay.addWidget(self.lbl)
-
-        self.preview_box = QPlainTextEdit(self)
-        self.preview_box.setReadOnly(True)
-        self.preview_box.setPlaceholderText("这里会列出前几条替换效果")
-        lay.addWidget(self.preview_box, 1)
-
-        self.viewLayout.addLayout(lay)
-        self.yesButton.setText("关闭")
-        self.cancelButton.hide()
-        if editor.isReadOnly():
-            self.btn_apply.setEnabled(False)
-            self.lbl.setText("当前是只读预览，不能替换；先点「载入全文」或重新打开小文件")
-        self.preview()
-
-    def _compile(self):
-        text = self.edit_find.text()
-        if not text:
-            return None
-        pattern = text
-        if not self.chk_regex.isChecked():
-            pattern = re.escape(pattern)
-        if self.chk_whole.isChecked():
-            pattern = rf"(?<![0-9A-Za-z_]){pattern}(?![0-9A-Za-z_])"
-        flags = 0 if self.chk_case.isChecked() else re.IGNORECASE
-        return re.compile(pattern, flags)
-
-    def _collect(self) -> bool:
-        self._matches = []
-        try:
-            rx = self._compile()
-        except re.error as exc:
-            self.lbl.setText(f"正则有误：{exc}")
-            return False
-        if rx is None:
-            self.lbl.setText("请输入要查找的内容")
-            return False
-        text = self._editor.toPlainText()
-        for match in rx.finditer(text):
-            if match.end() <= match.start():
-                continue
-            if self.chk_regex.isChecked():
-                try:
-                    replacement = match.expand(self.edit_repl.text())
-                except (re.error, IndexError) as exc:
-                    self.lbl.setText(f"替换式有误：{exc}")
-                    return False
-            else:
-                replacement = self.edit_repl.text()
-            self._matches.append((match.start(), match.end(), replacement))
-        return True
-
-    def preview(self) -> None:
-        if not self._collect():
-            self.preview_box.clear()
-            return
-        count = len(self._matches)
-        self.lbl.setText(f"将替换 {count} 处" if count else "没有命中")
-        self.btn_apply.setEnabled(count > 0 and not self._editor.isReadOnly())
-        text = self._editor.toPlainText()
-        lines = []
-        for start, end, replacement in self._matches[:8]:
-            line = text.count("\n", 0, start) + 1
-            old = text[start:end].replace("\n", "\\n")
-            new = replacement.replace("\n", "\\n")
-            if len(old) > 70:
-                old = old[:67] + "…"
-            if len(new) > 70:
-                new = new[:67] + "…"
-            lines.append(f"第 {line} 行\n  - {old}\n  + {new}")
-        if count > 8:
-            lines.append(f"… 还有 {count - 8:,} 处")
-        self.preview_box.setPlainText("\n\n".join(lines))
-
-    def apply(self) -> None:
-        if not self._collect():
-            return
-        if not self._matches:
-            return
-        cursor = self._editor.textCursor()
-        cursor.beginEditBlock()
-        try:
-            for start, end, replacement in reversed(self._matches):
-                cursor.setPosition(start)
-                cursor.setPosition(end, QTextCursor.KeepAnchor)
-                cursor.insertText(replacement)
-        finally:
-            cursor.endEditBlock()
-        count = len(self._matches)
-        self.applied.emit(count)
-        self.accept()
-
-
-class CodeGenDialog(MessageBoxBase):
-    """从 JSON 生成 TypeScript / Java / C# / Python 模型。"""
-
-    LANGS = [("TypeScript", "typescript", "ts"), ("Java", "java", "java"),
-             ("C#", "csharp", "cs"), ("Python", "python", "py")]
-
-    def __init__(self, obj, parent=None):
-        super().__init__(_dialog_parent(parent))
-        self.setWindowTitle("生成模型代码")
-        self.widget.setMinimumSize(920, 660)
-        self._obj = obj
-        self.code = ""
-
-        lay = QVBoxLayout()
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-
-        top = QHBoxLayout()
-        top.setSpacing(8)
-        top.addWidget(CaptionLabel("语言", self))
-        self.cmb_lang = ComboBox(self)
-        self.cmb_lang.addItems([name for name, _key, _ext in self.LANGS])
-        self.cmb_lang.setFixedWidth(150)
-        self.cmb_lang.currentIndexChanged.connect(lambda _i: self.generate())
-        top.addWidget(self.cmb_lang)
-        top.addSpacing(6)
-        top.addWidget(CaptionLabel("根类名", self))
-        self.edit_name = LineEdit(self)
-        self.edit_name.setText("Root")
-        self.edit_name.setFixedWidth(160)
-        top.addWidget(self.edit_name)
-        top.addSpacing(6)
-        self.lbl_extra = CaptionLabel("包名（可选）", self)
-        top.addWidget(self.lbl_extra)
-        self.edit_extra = LineEdit(self)
-        self.edit_extra.setPlaceholderText("com.example.model")
-        self.edit_extra.setFixedWidth(220)
-        top.addWidget(self.edit_extra)
-        top.addStretch(1)
-        self.btn_gen = PrimaryPushButton("生成", self)
-        self.btn_gen.clicked.connect(self.generate)
-        top.addWidget(self.btn_gen)
-        lay.addLayout(top)
-
-        self.preview = QPlainTextEdit(self)
-        self.preview.setReadOnly(True)
-        self.preview.setLineWrapMode(QPlainTextEdit.NoWrap)
-        font = QFont("Cascadia Mono", 10)
-        font.setStyleHint(QFont.Monospace)
-        self.preview.setFont(font)
-        lay.addWidget(self.preview, 1)
-
-        bottom = QHBoxLayout()
-        bottom.addStretch(1)
-        self.btn_copy = PushButton("复制代码", self, FluentIcon.COPY)
-        self.btn_copy.clicked.connect(self.copy_code)
-        self.btn_save = PushButton("保存文件", self, FluentIcon.SAVE)
-        self.btn_save.clicked.connect(self.save_code)
-        bottom.addWidget(self.btn_copy)
-        bottom.addWidget(self.btn_save)
-        lay.addLayout(bottom)
-
-        self.viewLayout.addLayout(lay)
-        self.yesButton.setText("关闭")
-        self.cancelButton.hide()
-        self.generate()
-
-    def _lang(self):
-        return self.LANGS[max(0, self.cmb_lang.currentIndex())]
-
-    def generate(self) -> None:
-        _name, key, _ext = self._lang()
-        self.lbl_extra.setText("命名空间（可选）" if key == "csharp" else
-                               ("包名（可选）" if key == "java" else "（此语言不用填）"))
-        self.edit_extra.setEnabled(key in ("java", "csharp"))
-        try:
-            self.code = generate_code(key, self._obj, name=self.edit_name.text().strip() or "Root",
-                                      extra=self.edit_extra.text().strip())
-        except Exception as exc:  # noqa: BLE001
-            self.code = f"// 生成失败：{exc}"
-        self.preview.setPlainText(self.code)
-
-    def copy_code(self) -> None:
-        QApplication.clipboard().setText(self.code)
-        self.btn_copy.setText("已复制")
-        QTimer.singleShot(1200, lambda: self.btn_copy.setText("复制代码"))
-
-    def save_code(self) -> None:
-        _name, _key, ext = self._lang()
-        path, _ = QFileDialog.getSaveFileName(self, "保存代码", f"model.{ext}",
-                                              f"{ext.upper()} 文件 (*.{ext});;所有文件 (*.*)")
-        if not path:
-            return
-        try:
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(self.code)
-        except OSError as exc:
-            QApplication.beep()
-            self.btn_save.setText(f"保存失败：{str(exc)[:20]}")
-            QTimer.singleShot(2000, lambda: self.btn_save.setText("保存文件"))
-            return
-        self.btn_save.setText("已保存")
-        QTimer.singleShot(1200, lambda: self.btn_save.setText("保存文件"))
-
-
-class SchemaGenDialog(MessageBoxBase):
-    """从当前数据反推 JSON Schema。"""
-
-    def __init__(self, obj, parent=None):
-        super().__init__(_dialog_parent(parent))
-        self.setWindowTitle("从数据生成 Schema")
-        self.widget.setMinimumSize(860, 620)
-        self._obj = obj
-        self.schema: dict = {}
-        self.saved_path: str | None = None
-
-        lay = QVBoxLayout()
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-
-        top = QHBoxLayout()
-        top.setSpacing(8)
-        top.addWidget(CaptionLabel("标题", self))
-        self.edit_title = LineEdit(self)
-        self.edit_title.setPlaceholderText("可选，写进 schema 的 title")
-        self.edit_title.setFixedWidth(280)
-        top.addWidget(self.edit_title)
-        top.addStretch(1)
-        self.btn_regen = PushButton("重新推断", self)
-        self.btn_regen.clicked.connect(self.generate)
-        top.addWidget(self.btn_regen)
-        lay.addLayout(top)
-
-        self.preview = QPlainTextEdit(self)
-        self.preview.setReadOnly(True)
-        font = QFont("Cascadia Mono", 10)
-        font.setStyleHint(QFont.Monospace)
-        self.preview.setFont(font)
-        lay.addWidget(self.preview, 1)
-
-        self.lbl = CaptionLabel("", self)
-        lay.addWidget(self.lbl)
-
-        bottom = QHBoxLayout()
-        bottom.addStretch(1)
-        self.btn_copy = PushButton("复制", self, FluentIcon.COPY)
-        self.btn_copy.clicked.connect(self.copy_schema)
-        self.btn_save = PrimaryPushButton("保存为 .schema.json", self, FluentIcon.SAVE)
-        self.btn_save.clicked.connect(self.save_schema)
-        bottom.addWidget(self.btn_copy)
-        bottom.addWidget(self.btn_save)
-        lay.addLayout(bottom)
-
-        self.viewLayout.addLayout(lay)
-        self.yesButton.setText("关闭")
-        self.cancelButton.hide()
-        self.generate()
-
-    def generate(self) -> None:
-        try:
-            self.schema = infer_schema(self._obj, self.edit_title.text().strip())
-            self.preview.setPlainText(json.dumps(self.schema, ensure_ascii=False, indent=2))
-            props = self.schema.get("properties") or {}
-            self.lbl.setText(f"推断出 {len(props)} 个顶层字段"
-                             if props else "已生成 schema（不是对象，可能只包含 type）")
-        except Exception as exc:  # noqa: BLE001
-            self.preview.setPlainText(f"// 推断失败：{exc}")
-            self.lbl.setText("推断失败")
-
-    def copy_schema(self) -> None:
-        QApplication.clipboard().setText(self.preview.toPlainText())
-        self.btn_copy.setText("已复制")
-        QTimer.singleShot(1200, lambda: self.btn_copy.setText("复制"))
-
-    def save_schema(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "保存 Schema", "schema.schema.json",
-                                              "Schema 文件 (*.json);;所有文件 (*.*)")
-        if not path:
-            return
-        if not path.lower().endswith(".json"):
-            path += ".json"
-        try:
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                json.dump(self.schema, f, ensure_ascii=False, indent=2)
-        except OSError as exc:
-            self.lbl.setText(f"保存失败：{str(exc)[:80]}")
-            return
-        self.saved_path = path
-        self.lbl.setText(f"已保存：{path}")
-
-
-class DiffDialog(MessageBoxBase):
-    """左右两栏 JSON 的结构化对比：报路径，不报行号。"""
-
-    def __init__(self, left_text: str = "", parent=None):
-        super().__init__(_dialog_parent(parent))
-        self.setWindowTitle("对比两份 JSON")
-        self.widget.setMinimumSize(1180, 720)
-        self._changes: list[Change] = []
-
-        lay = QVBoxLayout()
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-
-        top = QHBoxLayout()
-        top.setSpacing(8)
-        top.addWidget(CaptionLabel("数组对齐主键", self))
-        self.edit_key = LineEdit(self)
-        self.edit_key.setPlaceholderText("留空按位置比较；填 id 则按 id 对齐")
-        self.edit_key.setFixedWidth(280)
-        top.addWidget(self.edit_key)
-        top.addSpacing(6)
-        self.btn_compare = PrimaryPushButton("开始对比", self)
-        self.btn_compare.clicked.connect(self.compare)
-        self.btn_swap = PushButton("互换左右", self)
-        self.btn_swap.clicked.connect(self.swap_sides)
-        self.chk_text = CheckBox("文本模式", self)
-        self.chk_text.setToolTip("不做结构化对齐，逐行比较：缩进、键序、空行的差异都会如实报出")
-        self.chk_text.checkStateChanged.connect(lambda _state: self.compare())
-        self.btn_copy = PushButton("复制报告", self)
-        self.btn_copy.clicked.connect(self.copy_report)
-        self.btn_export = PushButton("导出报告", self)
-        self.btn_export.clicked.connect(self.export_report)
-        top.addWidget(self.btn_compare)
-        top.addWidget(self.btn_swap)
-        top.addWidget(self.chk_text)
-        top.addWidget(self.btn_copy)
-        top.addWidget(self.btn_export)
-        top.addStretch(1)
-        self.lbl_summary = CaptionLabel("两份都填上后点「开始对比」", self)
-        self.lbl_summary.setTextColor(QColor(110, 110, 110), QColor(180, 180, 182))
-        top.addWidget(self.lbl_summary)
-        lay.addLayout(top)
-
-        self.splitter = QSplitter(Qt.Horizontal, self)
-        self.splitter.setChildrenCollapsible(False)
-        self.splitter.setHandleWidth(10)
-        self.editor_left, box_left = self._make_pane("A · 旧", left_text)
-        self.editor_right, box_right = self._make_pane("B · 新", "")
-        self.splitter.addWidget(box_left)
-        self.splitter.addWidget(box_right)
-        self.splitter.setSizes([580, 580])
-        self.splitter.setMinimumHeight(330)
-
-        # 「只看差异」= 把并排两栏换成一份统一差异清单，屏小的时候更好读
-        self.unified = JsonCodeEditor(self, read_only=True)
-        self.unified.setPlaceholderText("这里是统一差异视图：点「只看差异」以外的区域可切回并排")
-        self.unified.setMinimumHeight(330)
-        self.stack = QStackedWidget(self)
-        self.stack.addWidget(self.splitter)
-        self.stack.addWidget(self.unified)
-        lay.addWidget(self.stack, 1)
-
-        # 视图选项：按类型过滤 + 同步滚动 + 统一差异
-        view_row = QHBoxLayout()
-        view_row.setSpacing(10)
-        view_row.addWidget(CaptionLabel("只看", self))
-        self.cmb_kind = ComboBox(self)
-        self.cmb_kind.addItems(["全部变更", ADDED, REMOVED, CHANGED, TYPE])
-        self.cmb_kind.setFixedWidth(120)
-        self.cmb_kind.currentIndexChanged.connect(lambda _i: self._fill_tree())
-        view_row.addWidget(self.cmb_kind)
-        view_row.addSpacing(6)
-        self.chk_sync = CheckBox("同步滚动", self)
-        self.chk_sync.setChecked(True)
-        self.chk_sync.setToolTip("滚一边时另一边按比例跟随，方便对照同一处")
-        view_row.addWidget(self.chk_sync)
-        self.chk_unified = CheckBox("只看差异", self)
-        self.chk_unified.setToolTip("把并排两栏换成一份只有差异的清单（不含未变内容）")
-        self.chk_unified.checkStateChanged.connect(lambda _s: self._apply_view_mode())
-        view_row.addWidget(self.chk_unified)
-        view_row.addStretch(1)
-        self.lbl_page = CaptionLabel("", self)
-        self.lbl_page.setTextColor(QColor(110, 110, 110), QColor(180, 180, 182))
-        view_row.addWidget(self.lbl_page)
-        lay.addLayout(view_row)
-
-        self._sync_guard = False
-        for src, dst in ((self.editor_left, self.editor_right),
-                         (self.editor_right, self.editor_left)):
-            src.verticalScrollBar().valueChanged.connect(
-                lambda value, s=src, d=dst: self._sync_scroll(value, s, d))
-
-        self.result = QTreeWidget(self)
-        self.result.setColumnCount(4)
-        self.result.setHeaderLabels(["路径", "变更", "旧值", "新值"])
-        self.result.setRootIsDecorated(False)
-        self.result.setUniformRowHeights(True)
-        self.result.setAlternatingRowColors(False)
-        self.result.setMinimumHeight(210)
-        header = self.result.header()
-        header.setSectionResizeMode(0, QHeaderView.Interactive)
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.Stretch)
-        self.result.setColumnWidth(0, 330)
-        self.result.itemClicked.connect(self._locate)
-        self.result.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.result.customContextMenuRequested.connect(self._result_menu)
-        lay.addWidget(self.result, 1)
-
-        self.viewLayout.addLayout(lay)
-        self.yesButton.setText("关闭")
-        self.cancelButton.hide()
-        self._apply_theme()
-
-    def _make_pane(self, title: str, text: str):
-        box = QWidget(self)
-        v = QVBoxLayout(box)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(4)
-        editor = JsonCodeEditor(box, read_only=False)
-        editor.setPlaceholderText("粘贴一份 JSON，或点右上角文件夹从文件载入")
-        if text:
-            editor.setPlainText(text)
-
-        head = QHBoxLayout()
-        head.setSpacing(6)
-        head.addWidget(CaptionLabel(title, box))
-        head.addStretch(1)
-        btn_load = TransparentToolButton(FluentIcon.FOLDER, box)
-        btn_load.setFixedSize(24, 24)
-        btn_load.setToolTip("从文件载入这一栏")
-        btn_load.clicked.connect(lambda: self._load_into(editor))
-        head.addWidget(btn_load)
-        v.addLayout(head)
-        v.addWidget(editor, 1)
-        return editor, box
-
-    def _load_into(self, editor) -> None:
-        """把文件内容装进指定的一栏（自动识别编码）。"""
-        start = ""
-        parent = self.parent()
-        if parent is not None and hasattr(parent, "_start_dir"):
-            start = parent._start_dir()
-        path, _ = QFileDialog.getOpenFileName(
-            self, "载入 JSON", start,
-            "JSON / NDJSON 文件 (*.json *.jsonl *.ndjson *.txt *.log);;所有文件 (*.*)")
-        if not path:
-            return
-        try:
-            text, enc = read_text_file(path)
-        except Exception as exc:  # noqa: BLE001
-            self.lbl_summary.setText(f"读取失败：{str(exc)[:80]}")
-            return
-        editor.setPlainText(text)
-        if enc not in ("utf-8", "utf-8-sig"):
-            self.lbl_summary.setText(f"已载入 {os.path.basename(path)}（{encoding_label(enc)}）")
-        self.compare()
-
-    # ------------------------------------------------------------ 动作
-    def swap_sides(self) -> None:
-        left, right = self.editor_left.toPlainText(), self.editor_right.toPlainText()
-        self.editor_left.setPlainText(right)
-        self.editor_right.setPlainText(left)
-        self.compare()
-
-    def compare(self) -> None:
-        left, right = self.editor_left.toPlainText(), self.editor_right.toPlainText()
-        if not left.strip() or not right.strip():
-            self.lbl_summary.setText("两边都要有内容才能对比")
-            return
-
-        if self.chk_text.isChecked():
-            self._changes, truncated = text_diff(left, right)
-            self._fill_tree()
-            counts = diff_summary(self._changes)
-            parts = [f"{kind} {value:,} 行" for kind, value in counts.items() if value]
-            self.lbl_summary.setText(
-                ("文本差异：" + " · ".join(parts) if parts else "两边文本完全一致")
-                + ("（已截断）" if truncated else ""))
-            return
-
-        try:
-            a, _ = parse_lenient(left, repair=True)
-            b, _ = parse_lenient(right, repair=True)
-        except ParseFailure as exc:
-            self.lbl_summary.setText(f"解析失败：{str(exc).splitlines()[0][:90]}")
-            return
-
-        key = self.edit_key.text().strip() or guess_key(a, b) or ""
-        self._changes, truncated = diff_json(a, b, array_key=key or None)
-        self._fill_tree()
-
-        counts = diff_summary(self._changes)
-        parts = [f"{k} {v}" for k, v in counts.items() if v]
-        self.lbl_summary.setText(("差异：" + " · ".join(parts) if parts else "两边完全一致")
-                                 + ("（已截断）" if truncated else ""))
-        self._apply_theme()
-
-    def _sync_scroll(self, value: int, src, dst) -> None:
-        """按比例跟随：两边行数不同也能大致对上同一段。"""
-        if self._sync_guard or not self.chk_sync.isChecked():
-            return
-        sbar, dbar = src.verticalScrollBar(), dst.verticalScrollBar()
-        if sbar.maximum() <= 0 or dbar.maximum() <= 0:
-            return
-        self._sync_guard = True
-        try:
-            dbar.setValue(int(value / sbar.maximum() * dbar.maximum()))
-        finally:
-            self._sync_guard = False
-
-    def _apply_view_mode(self) -> None:
-        unified = self.chk_unified.isChecked()
-        self.stack.setCurrentIndex(1 if unified else 0)
-        if unified:
-            self._fill_unified()
-
-    def _fill_unified(self) -> None:
-        """统一差异视图：只放变更行，一屏能扫完。"""
-        if not self._changes:
-            self.unified.setPlainText("还没有对比结果")
-            return
-        shown = self._filtered_changes()
-        head = f"# {len(shown):,} 条变更"
-        if len(shown) != len(self._changes):
-            head += f"（共 {len(self._changes):,} 条，当前按类型筛选）"
-        self.unified.setPlainText(head + "\n" + diff_to_text(shown))
-
-    def _filtered_changes(self) -> list:
-        kind = self.cmb_kind.currentText()
-        if not kind or kind == "全部变更":
-            return list(self._changes)
-        return [c for c in self._changes if c.kind == kind]
-
-    def _fill_tree(self) -> None:
-        self.result.clear()
-        shown = self._filtered_changes()
-        for change in shown:
-            item = QTreeWidgetItem([change.path, change.kind, change.old_text, change.new_text])
-            color = {ADDED: QColor(21, 128, 61), REMOVED: QColor(194, 59, 34)}.get(
-                change.kind, QColor(154, 103, 0))
-            item.setForeground(1, color)
-            self.result.addTopLevelItem(item)
-        if len(shown) != len(self._changes):
-            self.lbl_page.setText(f"筛出 {len(shown):,} / {len(self._changes):,} 条")
-        else:
-            self.lbl_page.setText("")
-        if self.chk_unified.isChecked():
-            self._fill_unified()
-
-    def _report_html(self) -> str:
-        """独立 HTML 报告：发给别人也能直接打开，不依赖本程序。"""
-        from html import escape
-
-        counts = diff_summary(self._changes)
-        parts = [f"{k} {v:,}" for k, v in counts.items() if v]
-        rows = []
-        for change in self._filtered_changes():
-            color = {ADDED: "#15803d", REMOVED: "#c23b22"}.get(change.kind, "#9a6700")
-            rows.append(
-                "<tr>"
-                f'<td class="p">{escape(change.path)}</td>'
-                f'<td style="color:{color};white-space:nowrap">{escape(change.kind)}</td>'
-                f'<td class="v">{escape(change.old_text)}</td>'
-                f'<td class="v">{escape(change.new_text)}</td>'
-                "</tr>")
-        meta = escape(" · ".join(parts)) if parts else "两边完全一致"
-        body = "\n".join(rows)
-        return f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<title>JSON 对比报告</title>
-<style>
-body {{ font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-       margin: 24px; color: #1f2328; background: #fff; }}
-h1 {{ font-size: 18px; margin: 0 0 4px; }}
-.meta {{ color: #6b7280; margin-bottom: 16px; }}
-table {{ border-collapse: collapse; width: 100%; }}
-th, td {{ border-bottom: 1px solid #e5e7eb; padding: 6px 8px; text-align: left;
-         vertical-align: top; }}
-th {{ background: #f6f8fa; font-weight: 600; }}
-td.p {{ font-family: Consolas, monospace; color: #0b5cad; word-break: break-all; width: 34%; }}
-td.v {{ font-family: Consolas, monospace; white-space: pre-wrap; word-break: break-all;
-       width: 30%; }}
-</style></head><body>
-<h1>JSON 对比报告</h1>
-<div class="meta">{meta} · 共 {len(self._changes):,} 条</div>
-<table><thead><tr><th>路径</th><th>变更</th><th>旧值</th><th>新值</th></tr></thead>
-<tbody>
-{body}
-</tbody></table>
-</body></html>
-"""
-
-    def export_report(self) -> None:
-        """把当前对比结果写成 txt / csv / html，方便贴进工单或存档。"""
-        if not self._changes:
-            self.lbl_summary.setText("还没有对比结果")
-            return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "导出对比报告", "diff-report.html",
-            "HTML 报告 (*.html);;文本报告 (*.txt);;CSV 表格 (*.csv)")
-        if not path:
-            return
-        lower = path.lower()
-        try:
-            if lower.endswith(".csv"):
-                with open(path, "w", encoding="utf-8-sig", newline="") as f:
-                    writer = csv.writer(f)
-                    writer.writerow(["路径", "变更", "旧值", "新值"])
-                    for change in self._filtered_changes():
-                        writer.writerow([change.path, change.kind,
-                                         change.old_text, change.new_text])
-            elif lower.endswith((".html", ".htm")):
-                with open(path, "w", encoding="utf-8", newline="") as f:
-                    f.write(self._report_html())
-            else:
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(diff_to_text(self._filtered_changes()))
-        except Exception as exc:  # noqa: BLE001
-            self.lbl_summary.setText(f"导出失败：{str(exc)[:80]}")
-            return
-        self.lbl_summary.setText(f"已导出 {os.path.basename(path)}（{len(self._changes):,} 条）")
-
-    def copy_report(self) -> None:
-        if not self._changes:
-            self.lbl_summary.setText("还没有对比结果")
-            return
-        shown = self._filtered_changes()
-        if not shown:
-            self.lbl_summary.setText("当前筛选下没有变更，换个类型试试")
-            return
-        QApplication.clipboard().setText(diff_to_text(shown))
-        self.lbl_summary.setText(f"已复制 {len(shown):,} 条变更")
-
-    def _result_menu(self, pos) -> None:
-        """右键变更行：复制路径 / 复制为查询式（`[id=2]` → `[?(@.id==2)]`）。"""
-        item = self.result.itemAt(pos)
-        if item is None:
-            return
-        path = item.text(0)
-        menu = qf.RoundMenu(self)
-        act_copy = QAction("复制路径", self)
-        act_copy.triggered.connect(
-            lambda: (QApplication.clipboard().setText(path),
-                     self.lbl_summary.setText(f"已复制 {path}")))
-        menu.addAction(act_copy)
-        query = to_query_path(path)
-        act_query = QAction("复制为查询式", self)
-        act_query.setEnabled(query != path)
-        act_query.triggered.connect(
-            lambda: (QApplication.clipboard().setText(query),
-                     self.lbl_summary.setText(f"已复制查询式：{query}")))
-        menu.addAction(act_query)
-        menu.exec(self.result.viewport().mapToGlobal(pos))
-
-    def _locate(self, item: QTreeWidgetItem, _column: int) -> None:
-        """点变更行 → 在对应一侧定位：结构化按键名找，文本模式按行号跳。"""
-        path = item.text(0)
-        if path.startswith("第 ") and path.endswith(" 行"):
-            try:
-                line = int(path[2:-2])
-            except ValueError:
-                return
-            target = self.editor_right if item.text(1) == ADDED else self.editor_left
-            target.jump_to_line(line - 1)
-            target.setFocus()
-            return
-        key = path.split(".")[-1].split("[")[0].strip().strip("'\"")
-        if not key:
-            return
-        for editor, needle in ((self.editor_left, f'"{key}"'), (self.editor_left, key),
-                               (self.editor_right, f'"{key}"'), (self.editor_right, key)):
-            cursor = editor.document().find(needle)
-            if not cursor.isNull():
-                editor.setTextCursor(cursor)
-                editor.centerCursor()
-                editor.setFocus()
-                return
-
-    def _apply_theme(self) -> None:
-        colors = palette()
-        qss = (
-            "QTreeWidget { border: 0; background: transparent; }"
-            f"QTreeWidget {{ color: {colors['fg']}; }}"
-            "QTreeWidget::item { height: 24px; }"
-            f"QTreeWidget::item:selected {{ background: {colors['sel'].name()}; color: {colors['fg']}; }}"
-            f"QHeaderView::section {{ background: transparent; color: {colors['gutter']};"
-            "  border: 0; border-bottom: 1px solid rgba(128,128,128,0.25); padding: 4px; }"
-        )
-        self.result.setStyleSheet(qss)
-        for editor in (self.editor_left, self.editor_right, self.unified):
-            editor.setStyleSheet(self._editor_qss_static(colors))
-
-    @staticmethod
-    def _editor_qss_static(colors: dict) -> str:
-        return (f"QPlainTextEdit {{ background: transparent; color: {colors['fg']}; border: 0; }}"
-                "QPlainTextEdit::selection { background: rgba(0,120,212,70); }")
-
-
-class SchemaDialog(MessageBoxBase):
-    """Schema 校验结果：一行一条违规，路径可以直接拿去查询栏定位。"""
-
-    def __init__(self, obj, schema_path: str = "", parent=None):
-        super().__init__(_dialog_parent(parent))
-        self.setWindowTitle("Schema 校验")
-        self.widget.setMinimumSize(900, 580)
-        self._obj = obj
-        self._path = schema_path
-        self._errors: list[tuple[str, str]] = []
-
-        lay = QVBoxLayout()
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-
-        top = QHBoxLayout()
-        top.setSpacing(8)
-        self.lbl_schema = CaptionLabel("尚未选择 schema 文件", self)
-        self.lbl_schema.setTextColor(QColor(110, 110, 110), QColor(180, 180, 182))
-        top.addWidget(self.lbl_schema, 1)
-        self.btn_pick = PushButton("选择 Schema", self, FluentIcon.FOLDER)
-        self.btn_pick.clicked.connect(self.pick_schema)
-        self.btn_infer = PushButton("从数据推断", self, FluentIcon.SEARCH)
-        self.btn_infer.setToolTip("按当前数据反推一份 schema，存下来就能反复校验同类文件")
-        self.btn_infer.clicked.connect(self.infer_from_data)
-        self.btn_recheck = PushButton("重新校验", self)
-        self.btn_recheck.clicked.connect(self.run_check)
-        self.btn_copy = PushButton("复制报告", self)
-        self.btn_copy.clicked.connect(self.copy_report)
-        for btn in (self.btn_pick, self.btn_infer, self.btn_recheck, self.btn_copy):
-            top.addWidget(btn)
-        lay.addLayout(top)
-
-        self.lbl_summary = CaptionLabel("选一个 .schema.json 开始校验", self)
-        lay.addWidget(self.lbl_summary)
-
-        self.result = QTreeWidget(self)
-        self.result.setColumnCount(2)
-        self.result.setHeaderLabels(["路径", "问题"])
-        self.result.setRootIsDecorated(False)
-        self.result.setUniformRowHeights(True)
-        self.result.setMinimumHeight(380)
-        header = self.result.header()
-        header.setSectionResizeMode(0, QHeaderView.Interactive)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
-        self.result.setColumnWidth(0, 300)
-        lay.addWidget(self.result, 1)
-
-        self.viewLayout.addLayout(lay)
-        self.yesButton.setText("关闭")
-        self.cancelButton.hide()
-        self._apply_theme()
-        if schema_path:
-            self.run_check()
-
-    def pick_schema(self) -> None:
-        start = ""
-        parent = self.parent()
-        if parent is not None and hasattr(parent, "_start_dir"):
-            start = parent._start_dir()
-        path, _ = QFileDialog.getOpenFileName(self, "选择 JSON Schema", start,
-                                              "Schema 文件 (*.json);;所有文件 (*.*)")
-        if not path:
-            return
-        self._path = path
-        self.run_check()
-
-    def infer_from_data(self) -> None:
-        """按当前数据反推 schema，存下来的文件可以直接用来校验同类文件。"""
-        dlg = SchemaGenDialog(self._obj, self)
-        dlg.exec()
-        if dlg.saved_path:
-            self._path = dlg.saved_path
-            self.run_check()
-            return
-        if dlg.schema:
-            # 没落盘也能先校验一遍，方便判断推断出来的规则合不合预期
-            if not HAS_JSONSCHEMA:
-                self.lbl_summary.setText("未安装 jsonschema，无法校验：pip install jsonschema")
-                return
-            self._check_with(dlg.schema, "（未保存的推断结果）")
-
-    def run_check(self) -> None:
-        if not self._path:
-            self.pick_schema()
-            return
-        if not HAS_JSONSCHEMA:
-            self.lbl_summary.setText("未安装 jsonschema，无法校验：pip install jsonschema")
-            return
-        try:
-            schema = load_schema(self._path)
-        except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
-            self.result.clear()
-            self.lbl_summary.setText(f"校验失败：{str(exc)[:170]}")
-            self.lbl_summary.setTextColor(QColor(190, 40, 40), QColor(240, 130, 130))
-            return
-        self._check_with(schema, os.path.basename(self._path))
-
-    def _check_with(self, schema, label: str) -> None:
-        """拿一份内存里的 schema 校验当前对象；label 只是标题显示用。"""
-        try:
-            self._errors, truncated = schema_check(self._obj, schema)
-        except (ValueError, RuntimeError, json.JSONDecodeError) as exc:
-            self.result.clear()
-            self.lbl_summary.setText(f"校验失败：{str(exc)[:170]}")
-            self.lbl_summary.setTextColor(QColor(190, 40, 40), QColor(240, 130, 130))
-            return
-
-        self.result.clear()
-        for path, message in self._errors:
-            item = QTreeWidgetItem([path, message])
-            item.setForeground(0, QColor(0, 103, 192))
-            self.result.addTopLevelItem(item)
-        self.lbl_schema.setText(f"schema：{label}")
-        if self._errors:
-            extra = "（只显示前 500 条）" if truncated else ""
-            self.lbl_summary.setText(f"发现 {len(self._errors):,} 处不符合 schema{extra}")
-            self.lbl_summary.setTextColor(QColor(190, 40, 40), QColor(240, 130, 130))
-        else:
-            self.lbl_summary.setText("全部通过，没有发现不符合 schema 的地方")
-            self.lbl_summary.setTextColor(QColor(22, 140, 70), QColor(110, 200, 140))
-
-    def copy_report(self) -> None:
-        if not self._errors:
-            self.lbl_summary.setText("没有可复制的错误")
-            return
-        lines = [f"{path} · {message}" for path, message in self._errors]
-        QApplication.clipboard().setText("\n".join(lines))
-        self.lbl_summary.setText(f"已复制 {len(lines):,} 条")
-
-    def _apply_theme(self) -> None:
-        colors = palette()
-        self.result.setStyleSheet(
-            "QTreeWidget { border: 0; background: transparent; }"
-            f"QTreeWidget {{ color: {colors['fg']}; }}"
-            "QTreeWidget::item { height: 24px; }"
-            f"QTreeWidget::item:selected {{ background: {colors['sel'].name()};"
-            f" color: {colors['fg']}; }}"
-            f"QHeaderView::section {{ background: transparent; color: {colors['gutter']};"
-            "  border: 0; border-bottom: 1px solid rgba(128,128,128,0.25); padding: 4px; }"
-        )
-
-
 # ============================================================ 主窗口
 
 class FluentBeautifier(FluentWindow):
@@ -2478,8 +340,8 @@ class FluentBeautifier(FluentWindow):
             from PySide6.QtGui import QIcon
             self.setWindowIcon(QIcon(icon_path))
 
-        self.settings = QSettings(os.path.join(os.environ.get("APPDATA", "."), "JsonBeautifier",
-                                               "fluent.ini"), QSettings.IniFormat)
+        # 便携模式：同目录放了 portable.flag 就把配置存在程序旁，不碰 AppData
+        self.settings = QSettings(settings_path(), QSettings.IniFormat)
         self._blank_docs = [QTextDocument(), QTextDocument()]  # 关闭高亮时暂存，避免文档被回收
         self._thread: Worker | None = None
         self._busy = False
@@ -2512,7 +374,16 @@ class FluentBeautifier(FluentWindow):
         self._find_pos = 0
         self._last_elapsed = 0.0
         self._query_matches: list = []
+        self._shortcuts: dict[str, QShortcut] = {}
+        self._shortcut_overrides: dict[str, str] = {}   # 本次会话改过的键位（_no_persist 下也生效）
+        self._color_scheme = "default"
+        self._language = "zh"
+        self._find_history: list[str] = []
+        self._bookmarks: list[list[str]] = []      # [[名称, JSONPath], ...]
+        self._pending_load = None                  # 异步读文件时暂存 (path, encoding, force)
+        self._update_worker = None
         self._load_theme()
+        self._language = self._load_language()
 
         self.resize(1400, 880)
         self.setMinimumSize(1080, 700)
@@ -2540,23 +411,156 @@ class FluentBeautifier(FluentWindow):
         self.navigationInterface.hide()
         qf.qconfig.themeChangedFinished.connect(self._on_system_theme_changed)
 
-        # 快捷键
-        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.format_json)
-        QShortcut(QKeySequence("Ctrl+R"), self, activated=self.repair_json)
-        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_file)
-        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_output)
-        QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.find_edit.setFocus())
-        QShortcut(QKeySequence("Ctrl+T"), self, activated=lambda: self.new_tab())
-        QShortcut(QKeySequence("Ctrl+W"), self, activated=lambda: self._close_tab(self._active_doc))
-        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
-        QShortcut(QKeySequence("Ctrl+G"), self, activated=self.open_goto)
-        QShortcut(QKeySequence("Ctrl+H"), self, activated=self.open_replace)
-        QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_folds)
-        # F3 / Shift+F3 是查找的通用约定，焦点在结果区时也要能用
-        for seq, step in (("F3", 1), ("Shift+F3", -1)):
-            sc = QShortcut(QKeySequence(seq), self)
-            sc.setContext(Qt.ApplicationShortcut)
-            sc.activated.connect(lambda s=step: self._find_step(s))
+        # 快捷键（可在设置中心改键；保留旧的分组逻辑：F3 / Shift+F3 全局可用）
+        self._bind_shortcuts()
+        self._install_language_filter()
+        self._apply_language_tree(self)
+
+    # ------------------------------------------------------------ 快捷键
+    def _shortcut_handlers(self) -> dict:
+        return {
+            "format": self.format_json,
+            "repair": self.repair_json,
+            "open": self.open_file,
+            "save": self.save_output,
+            "find": self._focus_find,
+            "new_tab": lambda: self.new_tab(),
+            "close_tab": lambda: self._close_tab(self._active_doc),
+            "palette": self.open_palette,
+            "goto": self.open_goto,
+            "replace": self.open_replace,
+            "folds": self.toggle_folds,
+            "find_next": lambda: self._find_step(1),
+            "find_prev": lambda: self._find_step(-1),
+            "settings": self.open_settings,
+        }
+
+    def _shortcut_value(self, sid: str) -> str:
+        """当前生效的键位：本会话改过用改过的，其次是设置里的，最后是默认。"""
+        if sid in self._shortcut_overrides:
+            return self._shortcut_overrides[sid]
+        if not self._no_persist:
+            stored = self.settings.value(f"shortcuts/{sid}", None)
+            if stored is not None:
+                return str(stored)
+        for key, _label, default in SHORTCUT_DEFS:
+            if key == sid:
+                return default
+        return ""
+
+    def _shortcut_rows(self) -> list[tuple[str, str, str]]:
+        return [(sid, label, self._shortcut_value(sid)) for sid, label, _default in SHORTCUT_DEFS]
+
+    def _bind_shortcuts(self) -> None:
+        for shortcut in self._shortcuts.values():
+            shortcut.setEnabled(False)
+            shortcut.deleteLater()
+        self._shortcuts.clear()
+        handlers = self._shortcut_handlers()
+        for sid, _label, _default in SHORTCUT_DEFS:
+            seq = self._shortcut_value(sid)
+            handler = handlers.get(sid)
+            if not seq or handler is None:
+                continue
+            shortcut = QShortcut(QKeySequence(seq), self, activated=handler)
+            if sid in ("find_next", "find_prev"):
+                shortcut.setContext(Qt.ApplicationShortcut)
+            self._shortcuts[sid] = shortcut
+
+    def set_shortcut(self, sid: str, sequence: str):
+        """改键；返回 None 表示成功，返回字符串表示冲突/非法原因。"""
+        sequence = (sequence or "").strip()
+        if not sequence:
+            return "没有录入按键"
+        sequence = QKeySequence(sequence).toString()
+        if not sequence:
+            return "无法识别的按键组合"
+        for other, _label, current in self._shortcut_rows():
+            if other != sid and current and current == sequence:
+                label = next((lb for k, lb, _d in SHORTCUT_DEFS if k == other), other)
+                return f"{sequence} 已被「{label}」占用，换个组合或先改那一项"
+        self._shortcut_overrides[sid] = sequence
+        if not self._no_persist:
+            self.settings.setValue(f"shortcuts/{sid}", sequence)
+        self._bind_shortcuts()
+        return None
+
+    def reset_shortcuts(self) -> None:
+        self._shortcut_overrides.clear()
+        for sid, _label, _default in SHORTCUT_DEFS:
+            if not self._no_persist:
+                self.settings.remove(f"shortcuts/{sid}")
+        self._bind_shortcuts()
+
+    # ------------------------------------------------------------ 语言 / 配色 / 编辑器选项
+    def _load_language(self) -> str:
+        lang = str(self.settings.value("language", "zh"))
+        lang = lang if lang in ("zh", "en") else "zh"
+        try:
+            import json_i18n
+            json_i18n.set_language(lang)
+        except Exception:  # noqa: BLE001
+            pass
+        return lang
+
+    def _install_language_filter(self) -> None:
+        try:
+            import json_i18n
+            json_i18n.install_filter(QApplication.instance())
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _apply_language_tree(self, root) -> None:
+        try:
+            import json_i18n
+            json_i18n.translate_tree(root, self._language)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def apply_language(self, lang: str) -> None:
+        """切换界面语言；主窗口立即重译，之后打开的对话框在显示时自动翻译。"""
+        lang = lang if lang in ("zh", "en") else "zh"
+        self._language = lang
+        try:
+            import json_i18n
+            json_i18n.set_language(lang)
+            json_i18n.retranslate_tree(self, lang)
+        except Exception:  # noqa: BLE001
+            pass
+        if not self._no_persist:
+            self.settings.setValue("language", lang)
+        self.status_label.setText("界面语言：" + ("English" if lang == "en" else "中文"))
+
+    def apply_font_size(self, size: int) -> None:
+        size = max(8, min(24, int(size)))
+        for editor in (self.editor_in, self.editor_out):
+            editor.set_font_size(size)
+        if not self._no_persist:
+            self.settings.setValue("font", str(size))
+
+    def apply_indent_guides(self, on: bool) -> None:
+        for editor in (self.editor_in, self.editor_out):
+            editor.indent_guides = bool(on)
+            editor.viewport().update()
+        if not self._no_persist:
+            self.settings.setValue("indent_guides", "true" if on else "false")
+
+    def apply_autocomplete(self, on: bool) -> None:
+        for editor in (self.editor_in, self.editor_out):
+            editor.autocomplete = bool(on)
+            if not on and editor._completer is not None:
+                editor._completer.popup().hide()
+        if not self._no_persist:
+            self.settings.setValue("autocomplete", "true" if on else "false")
+
+    def apply_color_scheme(self, name: str) -> None:
+        set_color_scheme(name)
+        self._color_scheme = current_color_scheme()
+        if not self._no_persist:
+            self.settings.setValue("color_scheme", self._color_scheme)
+        self._apply_theme()
+        label = SCHEME_LABELS.get(self._color_scheme, self._color_scheme)
+        self.status_label.setText(f"编辑器配色：{label}")
 
     # ------------------------------------------------------------ 构建界面
     def _build_ui(self) -> None:
@@ -2623,7 +627,7 @@ class FluentBeautifier(FluentWindow):
         self.btn_schema = PushButton("Schema", card)
         self.btn_schema.setToolTip("用 JSON Schema 校验字段类型、必填、枚举等约束")
         self.btn_schema.clicked.connect(self.check_schema)
-        if not HAS_JSONSCHEMA:
+        if not _has_jsonschema():
             self.btn_schema.setToolTip("未安装 jsonschema，点开会有提示")
 
         self.btn_convert = DropDownPushButton("转换", card, FluentIcon.SYNC)
@@ -2678,9 +682,38 @@ class FluentBeautifier(FluentWindow):
             more_menu.addAction(action)
         self.btn_more.setMenu(more_menu)
 
+        # 数据加工：这一轮新增的扁平化 / 脱敏 / Mock / 解析编码 / Patch / XLSX / 反向导入
+        self.btn_data = DropDownPushButton("加工", card, FluentIcon.COMMAND_PROMPT)
+        self.btn_data.setToolTip("扁平化 / 展开、脱敏、生成 Mock、解析编码、Patch、导出 XLSX、反向导入")
+        data_menu = qf.RoundMenu("加工", self.btn_data)
+        data_items = [
+            ("扁平化（嵌套 → 点号路径）", self.flatten_input, ""),
+            ("展开（点号路径 → 嵌套）", self.unflatten_input, ""),
+            ("__sep__", None, ""),
+            ("数据脱敏…", self.open_mask, "遮住手机号 / 身份证 / 银行卡 / 邮箱与敏感字段"),
+            ("生成 Mock 数据…", self.open_mock, "按 Schema 或当前数据生成假数据"),
+            ("解析编码文本…", self.open_decode, "JWT / Base64 / URL 解码"),
+            ("应用 JSON Patch…", self.open_apply_patch, "把 RFC 6902 Patch 应用到当前数据"),
+            ("导出 XLSX…", self.export_xlsx, "导出成 Excel 工作簿，比 CSV 更适合交付"),
+            ("__sep__", None, ""),
+            ("从 YAML 导入…", lambda: self.import_from("yaml"), "读 YAML 文件转成 JSON"),
+            ("从 XML 导入…", lambda: self.import_from("xml"), "读 XML 文件转成 JSON"),
+        ]
+        for text, slot, tip in data_items:
+            if text == "__sep__":
+                data_menu.addSeparator()
+                continue
+            action = QAction(text, self)
+            if tip:
+                action.setToolTip(tip)
+            action.triggered.connect(lambda _checked=False, fn=slot: fn())
+            data_menu.addAction(action)
+        self.btn_data.setMenu(data_menu)
+
         for b in (self.btn_format, self.btn_repair, self.btn_open):
             bar.addWidget(b)
         bar.addWidget(self.btn_more)
+        bar.addWidget(self.btn_data)
         bar.addWidget(self.btn_recent)
         bar.addStretch(1)
 
@@ -2732,6 +765,9 @@ class FluentBeautifier(FluentWindow):
         for action in (self.act_case, self.act_whole, self.act_regex):
             action.toggled.connect(self._on_find_option)
             find_menu.addAction(action)
+        find_menu.addSeparator()
+        self.find_history_menu = find_menu.addMenu("最近查找")
+        self.find_history_menu.aboutToShow.connect(self._build_find_history_menu)
         find_menu.addSeparator()
         self._scope_actions = {}
         for key, label in (("out", "范围：结果"), ("in", "范围：输入"), ("both", "范围：两者")):
@@ -2801,6 +837,16 @@ class FluentBeautifier(FluentWindow):
         self.query_edit.setClearButtonEnabled(True)
         self.query_edit.returnPressed.connect(self.run_query)
         row.addWidget(self.query_edit, 1)
+
+        self.btn_bookmarks = TransparentToolButton(FluentIcon.BOOK_SHELF, card)
+        self.btn_bookmarks.setFixedSize(32, 32)
+        self.btn_bookmarks.setToolTip("查询收藏：点一下填入并执行")
+        self.bookmark_menu = QMenu(self.btn_bookmarks)
+        self.bookmark_menu.aboutToShow.connect(self._build_bookmark_menu)
+        self.btn_bookmarks.setMenu(self.bookmark_menu)
+        self.btn_bookmarks.setPopupMode(
+            TransparentToolButton.ToolButtonPopupMode.InstantPopup)
+        row.addWidget(self.btn_bookmarks)
 
         self.query_hint = CaptionLabel("", card)
         self.query_hint.setTextColor(QColor(110, 110, 110), QColor(180, 180, 182))
@@ -3154,6 +1200,8 @@ class FluentBeautifier(FluentWindow):
         lay.addLayout(header)
         if read_only:
             # 文本 / 树形 / 表格三个视图共享同一份解析结果，切换不重新解析
+            from json_table import JsonTablePanel
+            from json_views import JsonTreePanel
             self.out_stack = QStackedWidget(card)
             self.tree_out = JsonTreePanel(card)
             self.tree_out.pathClicked.connect(self._copy_path)
@@ -3330,6 +1378,9 @@ class FluentBeautifier(FluentWindow):
         self._theme_mode = mode
         qf.setTheme({"dark": Theme.DARK, "light": Theme.LIGHT, "auto": Theme.AUTO}[mode])
         self._theme_dark = qf.isDarkTheme()
+        scheme = str(self.settings.value("color_scheme", "default"))
+        set_color_scheme(scheme)
+        self._color_scheme = current_color_scheme()
 
     def set_theme_mode(self, mode: str) -> None:
         """深色 / 浅色 / 跟随系统。auto 时由 qfluentwidgets 自己跟随系统。"""
@@ -4323,7 +2374,7 @@ QTabBar::close-button {{ subcontrol-position: right; }}
                     "save_enc": doc.get("save_enc") or "UTF-8",
                     "keep_fields": list(doc["keep_fields"]) if doc.get("keep_fields") else None,
                 })
-            os.makedirs(SETTINGS_DIR, exist_ok=True)
+            os.makedirs(DATA_DIR, exist_ok=True)
             tmp = SESSION_FILE + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False)
@@ -4732,7 +2783,7 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         dlg.exec()
 
     def check_schema(self, *_):
-        if not HAS_JSONSCHEMA:
+        if not _has_jsonschema():
             self._toast("warning", "缺少依赖",
                         "未安装 jsonschema：pip install jsonschema 后重启", 5200)
             return
@@ -4871,6 +2922,17 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             ("转为 YAML", "转换", "", lambda: self.convert_to("yaml")),
             ("转为 XML", "转换", "", lambda: self.convert_to("xml")),
             ("从 CSV 导入", "转换", "", self.import_csv),
+            ("从 YAML 导入", "转换", "", lambda: self.import_from("yaml")),
+            ("从 XML 导入", "转换", "", lambda: self.import_from("xml")),
+            ("扁平化（嵌套 → 点号路径）", "加工", "", self.flatten_input),
+            ("展开（点号路径 → 嵌套）", "加工", "", self.unflatten_input),
+            ("数据脱敏", "加工", "", self.open_mask),
+            ("生成 Mock 数据", "加工", "", self.open_mock),
+            ("解析 JWT / Base64 / URL", "加工", "", self.open_decode),
+            ("应用 JSON Patch", "加工", "", self.open_apply_patch),
+            ("导出 XLSX", "文件", "", self.export_xlsx),
+            ("收藏当前查询", "工具", "", self.add_query_bookmark),
+            ("设置中心", "视图", "Ctrl+,", self.open_settings),
             ("载入示例数据", "帮助", "", self.load_example),
             ("关于与版本信息", "帮助", "", self.show_about),
         ]
@@ -4900,7 +2962,261 @@ QTabBar::close-button {{ subcontrol-position: right; }}
 
     def open_batch(self) -> None:
         """批量：多个文件的格式化 / 修复 / 去重一次跑完。"""
+        from json_batch import BatchDialog
         BatchDialog(self._start_dir(), self).exec()
+
+    def open_settings(self) -> None:
+        """设置中心：外观、编辑器、快捷键、文件关联。"""
+        dlg = SettingsDialog(self, self)
+        dlg.exec()
+        dlg.deleteLater()
+
+    # ------------------------------------------------------------ 数据加工
+    def flatten_input(self) -> None:
+        """嵌套 JSON → 单层点号键（贴 Excel / 导数据库用）。"""
+        from json_flatten import flatten
+        text = self._input_text()
+        if not text.strip():
+            self._toast("warning", "没有内容", "先粘贴 JSON 或打开文件", 2600)
+            return
+        try:
+            obj, _ = parse_lenient(text, repair=self.sw_repair.isChecked())
+            flat = flatten(obj)
+        except Exception as exc:  # noqa: BLE001
+            self._toast("error", "扁平化失败", str(exc).splitlines()[0][:150], 4000)
+            return
+        out = dumps_json(flat, indent=parse_indent(self._indent()), sort_keys=False)
+        self._replace_input(out)
+        self._last_obj = None
+        self.status_label.setText(f"已扁平化 · {len(flat):,} 个键（Ctrl+Z 可撤销）")
+        self.format_json()
+
+    def unflatten_input(self) -> None:
+        """单层点号键 → 嵌套 JSON；数字段还原成数组。"""
+        from json_flatten import unflatten
+        text = self._input_text()
+        if not text.strip():
+            self._toast("warning", "没有内容", "先粘贴点号键对象或打开文件", 2600)
+            return
+        try:
+            obj, _ = parse_lenient(text, repair=self.sw_repair.isChecked())
+            if not isinstance(obj, dict):
+                raise ValueError("展开需要顶层是对象（{\"a.b\": 1, ...}）")
+            nested = unflatten(obj)
+        except Exception as exc:  # noqa: BLE001
+            self._toast("error", "展开失败", str(exc).splitlines()[0][:150], 4000)
+            return
+        out = dumps_json(nested, indent=parse_indent(self._indent()), sort_keys=False)
+        self._replace_input(out)
+        self._last_obj = None
+        self.status_label.setText("已展开为嵌套结构（Ctrl+Z 可撤销）")
+        self.format_json()
+
+    def open_mask(self) -> None:
+        """数据脱敏：预览后替换输入。"""
+        obj = self._ensure_object()
+        if obj is None:
+            self._toast("warning", "没有内容", "先粘贴 JSON 或打开文件，再脱敏", 2600)
+            return
+        dlg = MaskDialog(obj, self)
+        accepted = dlg.exec()
+        result = dlg.result if accepted else None
+        dlg.deleteLater()
+        if result is None:
+            return
+        out = dumps_json(result, indent=parse_indent(self._indent()), sort_keys=False)
+        self._replace_input(out)
+        self._last_obj = None
+        self.status_label.setText("已脱敏并替换输入（Ctrl+Z 可撤销）")
+
+    def open_mock(self) -> None:
+        """生成 Mock 数据，结果开在新标签。"""
+        obj = self._ensure_object()
+        if obj is None:
+            self._toast("warning", "没有内容", "先粘贴 Schema 或样例数据，再生成 Mock", 2800)
+            return
+        dlg = MockDialog(obj, self)
+        accepted = dlg.exec()
+        rows = dlg.result if accepted else None
+        dlg.deleteLater()
+        if not rows:
+            return
+        text = dumps_json(rows, indent=parse_indent(self._indent()), sort_keys=False)
+        if self.new_tab(text=text, title="mock.json", quiet=True) < 0:
+            return
+        self.format_json()
+
+    def open_decode(self) -> None:
+        """解析 JWT / Base64 / URL；优先拿编辑器里选中的文本当初值。"""
+        initial = ""
+        editor = self.editor_in
+        cursor = editor.textCursor()
+        if cursor.hasSelection():
+            initial = cursor.selectedText().strip()
+        if not initial or len(initial) > 8000 or "\u2029" in initial:
+            clip = QApplication.clipboard().text().strip()
+            if clip and len(clip) <= 8000 and "\n" not in clip:
+                initial = clip
+        dlg = DecodeDialog(initial, self)
+        accepted = dlg.exec()
+        result_text = dlg.open_text if accepted else ""
+        dlg.deleteLater()
+        if not result_text:
+            return
+        looks_json = result_text.lstrip().startswith(("[", "{"))
+        text = result_text if looks_json else dumps_json(result_text, indent=2, sort_keys=False)
+        title = "decoded.json" if looks_json else "decoded.txt"
+        if self.new_tab(text=text, title=title, quiet=True) >= 0 and looks_json:
+            self.format_json()
+
+    def open_apply_patch(self) -> None:
+        """把 RFC 6902 Patch 应用到当前输入。"""
+        obj = self._ensure_object()
+        if obj is None:
+            self._toast("warning", "没有内容", "先粘贴要修改的 JSON，再应用 Patch", 2800)
+            return
+        initial = ""
+        clip = QApplication.clipboard().text().strip()
+        if clip.startswith("[") and ('"op"' in clip or '"path"' in clip):
+            initial = clip
+        dlg = ApplyPatchDialog(obj, initial, self)
+        accepted = dlg.exec()
+        result = dlg.result if accepted else None
+        dlg.deleteLater()
+        if result is None:
+            return
+        out = dumps_json(result, indent=parse_indent(self._indent()), sort_keys=False)
+        self._replace_input(out)
+        self._last_obj = None
+        self.status_label.setText("Patch 已应用（Ctrl+Z 可撤销）")
+
+    def export_xlsx(self) -> None:
+        """当前记录集导出 XLSX（零依赖写 xlsx）。"""
+        obj = self._ensure_object()
+        if obj is None:
+            self._toast("warning", "没有内容", "先粘贴 JSON 或打开文件", 2600)
+            return
+        from json_table import find_records
+        records = find_records(obj)
+        if not records:
+            self._toast("warning", "没有可导出的记录", "需要对象数组，或 data / rows 这类包装", 3200)
+            return
+        default = os.path.join(self._start_dir(), f"{self._derived_stem()}.xlsx")
+        path, _ = QFileDialog.getSaveFileName(self, "导出 XLSX", default,
+                                              "Excel 工作簿 (*.xlsx);;所有文件 (*.*)")
+        if not path:
+            return
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
+        from json_xlsx import save_xlsx
+
+        def work(progress=None, cancel=None):
+            if progress:
+                progress(30, "生成 XLSX")
+            return save_xlsx(path, records)
+
+        def failed(exc):
+            self.status_label.setText(f"导出失败 · {failure_reason(exc)[:48]}")
+            self._toast("error", "导出失败", failure_reason(exc)[:180], 4200)
+
+        self._run(work, lambda res: self._xlsx_done(path, res), on_err=failed,
+                  message="正在导出 XLSX…")
+
+    def _xlsx_done(self, path: str, result) -> None:
+        rows, cols = result
+        self.settings.setValue("save_dir", os.path.dirname(os.path.abspath(path)))
+        self._toast("success", "已导出 XLSX", f"{os.path.basename(path)} · {rows:,} 行 × {cols} 列", 3000)
+        self.status_label.setText(f"已导出 {os.path.basename(path)} · {rows:,} 行")
+
+    def import_from(self, kind: str) -> None:
+        """从 YAML / XML 文件读入并转成 JSON 放进左侧。"""
+        is_yaml = kind == "yaml"
+        title = "导入 YAML" if is_yaml else "导入 XML"
+        pattern = "YAML 文件 (*.yaml *.yml);;所有文件 (*.*)" if is_yaml \
+            else "XML 文件 (*.xml);;所有文件 (*.*)"
+        path, _ = QFileDialog.getOpenFileName(self, title, self._start_dir(), pattern)
+        if not path:
+            return
+        try:
+            text, enc = read_text_file(path)
+            obj = from_yaml(text) if is_yaml else from_xml(text)
+        except Exception as exc:  # noqa: BLE001
+            self._toast("error", f"{kind.upper()} 导入失败", str(exc).splitlines()[0][:160], 4200)
+            return
+        self.settings.setValue("open_dir", os.path.dirname(os.path.abspath(path)))
+        doc = self._docs[self._active_doc] if 0 <= self._active_doc < len(self._docs) else None
+        if doc is not None and (doc.get("path") or self._input_text().strip()):
+            if self.new_tab(quiet=True) < 0:
+                self._toast("warning", "导入已取消",
+                            f"已开满 {MAX_TABS} 个标签，先关掉一页再导入", 3600)
+                return
+        self._current_path = None
+        if 0 <= self._active_doc < len(self._docs):
+            self._docs[self._active_doc]["title"] = os.path.basename(path)
+            self._docs[self._active_doc]["path"] = None
+            self._retitle(self._active_doc)
+        self._replace_input(dumps_json(obj, indent=parse_indent(self._indent()), sort_keys=False))
+        self.status_label.setText(f"已从 {kind.upper()} 导入 · {encoding_label(enc)}")
+        self.format_json()
+
+    # ------------------------------------------------------------ 查询收藏
+    def _load_bookmarks(self) -> list[list[str]]:
+        out: list[list[str]] = []
+        for item in self._setting_list("query_bookmarks"):
+            name, sep, path = item.partition("\t")
+            if sep and path.strip():
+                out.append([name.strip() or path.strip(), path.strip()])
+        return out
+
+    def _save_bookmarks(self) -> None:
+        if not self._no_persist:
+            self.settings.setValue("query_bookmarks", [f"{n}\t{p}" for n, p in self._bookmarks])
+
+    def _build_bookmark_menu(self) -> None:
+        menu = self.bookmark_menu
+        menu.clear()
+        for name, path in self._bookmarks:
+            label = name if len(name) <= 26 else name[:24] + "…"
+            act = menu.addAction(f"{label}    {path[:44]}")
+            act.setToolTip(path)
+            act.triggered.connect(lambda _checked=False, p=path: self._run_bookmark(p))
+        if self._bookmarks:
+            menu.addSeparator()
+        act_add = menu.addAction("收藏当前查询…")
+        act_add.triggered.connect(self.add_query_bookmark)
+        if self._bookmarks:
+            sub = menu.addMenu("删除收藏")
+            for index, (name, _path) in enumerate(self._bookmarks):
+                act = sub.addAction(name)
+                act.triggered.connect(lambda _checked=False, i=index: self._delete_bookmark(i))
+
+    def _run_bookmark(self, path: str) -> None:
+        self.query_edit.setText(path)
+        self.run_query()
+
+    def add_query_bookmark(self) -> None:
+        expr = self.query_edit.text().strip()
+        if not expr:
+            self._toast("warning", "查询栏是空的", "先输入一条 JSONPath 并执行，再收藏", 2800)
+            return
+        default = expr if len(expr) <= 28 else expr[:26]
+        dlg = TextPromptDialog("收藏查询", "给这条查询起个名字（方便日后从收藏菜单一眼认出）",
+                               default, expr, self)
+        accepted = dlg.exec()
+        name = dlg.value() if accepted else ""
+        dlg.deleteLater()
+        if not name:
+            return
+        self._bookmarks = [b for b in self._bookmarks if b[1] != expr]
+        self._bookmarks.insert(0, [name, expr])
+        self._save_bookmarks()
+        self._toast("success", "已收藏查询", f"{name} · {expr[:60]}", 2400)
+
+    def _delete_bookmark(self, index: int) -> None:
+        if 0 <= index < len(self._bookmarks):
+            name, _path = self._bookmarks.pop(index)
+            self._save_bookmarks()
+            self.status_label.setText(f"已删除收藏：{name}")
 
     def show_about(self) -> None:
         """版本与运行环境；状态栏的版本号、命令面板、帮助菜单都到这儿。"""
@@ -4963,6 +3279,10 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             self.settings.setValue("open_dir", os.path.dirname(os.path.abspath(path)))
             self.load_path(path)
 
+    # 小于这个大小的文件同步读（毫秒级，测试与日常打开都不用等线程）；
+    # 再大就放到后台线程读 + 解码，读盘期间窗口照样能响应，进度条走起来。
+    ASYNC_LOAD_BYTES = 1_500_000
+
     def load_path(self, path: str, encoding: str | None = None, force: bool = False) -> None:
         """打开文件。encoding 非空时跳过自动识别，按用户指定的编码解码；
         force=True 用于「按编码重开」：即使这一页已经开着同一个文件也重新读一遍。"""
@@ -4971,6 +3291,37 @@ QTabBar::close-button {{ subcontrol-position: right; }}
             return
         try:
             size = os.path.getsize(path)
+        except OSError as exc:
+            self._toast("error", "读取失败", str(exc)[:120], 5000)
+            return
+        if size >= self.ASYNC_LOAD_BYTES:
+            def work(progress=None, cancel=None):
+                if progress:
+                    progress(12, "读取文件")
+                if encoding:
+                    with open(path, "rb") as f:
+                        raw = f.read()
+                    if cancel and cancel():
+                        raise TaskCancelled()
+                    text = raw.decode(encoding)
+                    enc = encoding
+                else:
+                    text, enc = read_text_file(path)
+                if progress:
+                    progress(85, "解码完成")
+                return text, enc
+
+            def failed(exc):
+                reason = failure_reason(exc)
+                self.status_label.setText(f"读取失败 · {reason[:48]}")
+                self._toast("error", "读取失败", f"{encoding or '自动识别'}：{reason[:140]}", 5000)
+
+            self._run(work,
+                      lambda res: self._apply_loaded_file(path, res[0], res[1], size, force),
+                      on_err=failed,
+                      message=f"正在读取 {os.path.basename(path)} · {human_size(size)}")
+            return
+        try:
             if encoding:
                 with open(path, "rb") as f:
                     text = f.read().decode(encoding)
@@ -4980,7 +3331,11 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         except (OSError, UnicodeDecodeError) as exc:
             self._toast("error", "读取失败", f"{encoding or '自动识别'}：{str(exc)[:120]}", 5000)
             return
+        self._apply_loaded_file(path, text, enc, size, force)
 
+    def _apply_loaded_file(self, path: str, text: str, enc: str, size: int,
+                           force: bool = False) -> None:
+        """文件内容已读好：选定/新建标签、写入输入区，再触发格式化。"""
         full = os.path.abspath(path)
         existing = next((i for i, d in enumerate(self._docs) if d.get("path") == full), None)
         if existing is not None and existing != self._active_doc and not force:
@@ -5167,6 +3522,62 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         # 每敲一个字都全量扫一遍文档太贵，停手 180 ms 后再查
         self._find_timer.start()
 
+    def _focus_find(self) -> None:
+        """Ctrl+F：有选中文本时直接拿它当查找词，并切到对应的查找范围。"""
+        editor = self.editor_out if self.editor_out.hasFocus() else self.editor_in
+        cursor = editor.textCursor()
+        selected = cursor.selectedText().strip() if cursor.hasSelection() else ""
+        if selected and "\u2029" not in selected and len(selected) <= 120:
+            if editor is self.editor_in and self._find_scope == "out":
+                self._set_find_scope("in")
+            elif editor is self.editor_out and self._find_scope == "in":
+                self._set_find_scope("out")
+            self.find_edit.setText(selected)
+            if self._find_timer.isActive():
+                self._find_timer.stop()
+            self._apply_find(selected)
+        self.find_edit.setFocus()
+        self.find_edit.selectAll()
+
+    def _remember_find(self, text: str) -> None:
+        text = (text or "").strip()
+        if not text or len(text) > 200:
+            return
+        if self._find_history and self._find_history[0] == text:
+            return
+        self._find_history = [text] + [t for t in self._find_history if t != text]
+        del self._find_history[10:]
+        if not self._no_persist:
+            self.settings.setValue("find_history", self._find_history[:10])
+
+    def _build_find_history_menu(self) -> None:
+        menu = self.find_history_menu
+        menu.clear()
+        if not self._find_history:
+            act = menu.addAction("（还没有查找记录）")
+            act.setEnabled(False)
+            return
+        for text in self._find_history:
+            label = text if len(text) <= 32 else text[:30] + "…"
+            act = menu.addAction(label)
+            act.triggered.connect(lambda _checked=False, t=text: self._use_find_history(t))
+        menu.addSeparator()
+        act_clear = menu.addAction("清空查找记录")
+        act_clear.triggered.connect(self._clear_find_history)
+
+    def _use_find_history(self, text: str) -> None:
+        self.find_edit.setText(text)
+        if self._find_timer.isActive():
+            self._find_timer.stop()
+        self._apply_find(text)
+        self.find_edit.setFocus()
+
+    def _clear_find_history(self) -> None:
+        self._find_history = []
+        if not self._no_persist:
+            self.settings.remove("find_history")
+        self.status_label.setText("已清空查找记录")
+
     def _on_find_option(self, *_args) -> None:
         self._find_case = self.act_case.isChecked()
         self._find_whole = self.act_whole.isChecked()
@@ -5231,7 +3642,8 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         if not getattr(self, "_find_total", 0):
             return
         self._find_pos = (self._find_pos + step) % self._find_total
-        target, local = self._find_pos, 0
+        self._remember_find(self.find_edit.text())
+        target = self._find_pos
         for editor, count in self._find_map:
             if target < count:
                 editor.goto_match_index(target)
@@ -5289,6 +3701,13 @@ QTabBar::close-button {{ subcontrol-position: right; }}
         self.cmb_save_enc.setCurrentText(self.settings.value("save_enc", "UTF-8"))
         self.editor_in.set_font_size(int(self.settings.value("font", "11")))
         self.editor_out.set_font_size(int(self.settings.value("font", "11")))
+        guides = self.settings.value("indent_guides", "true") == "true"
+        complete = self.settings.value("autocomplete", "true") == "true"
+        for editor in (self.editor_in, self.editor_out):
+            editor.indent_guides = guides
+            editor.autocomplete = complete
+        self._find_history = self._setting_list("find_history")[:10]
+        self._bookmarks = self._load_bookmarks()
         self.sw_highlight.checkedChanged.connect(self._toggle_highlight)
         self._toggle_highlight(self.sw_highlight.isChecked())
 
@@ -5357,6 +3776,11 @@ SAMPLE = '{"code":0,"data":[{"id":1,"name":"测试"},{"id":1,"name":"测试"}]}'
 def selftest() -> int:
     import shutil
     import tempfile
+
+    # 这几个模块在界面里是按需导入的，自检直接用到名字，这里显式拿一下
+    from json_codegen import copy_as, generate as generate_code
+    from json_schema_check import check as schema_check
+    from json_schema_gen import infer_schema
 
     os.environ["JB_NO_SESSION"] = "1"          # 自检不加载用户会话
     session_backup = globals()["SESSION_FILE"]
@@ -6026,6 +4450,69 @@ def selftest() -> int:
         about.copy_report()
         assert APP_VERSION in QApplication.clipboard().text(), "复制版本信息没写进剪贴板"
         about.deleteLater()
+
+        # 61 v5.2 新能力：扁平化 / 反向转换 / Patch / 脱敏 / Mock / 解码 / XLSX
+        from json_decode import decode_encoded
+        from json_flatten import flatten, unflatten
+        from json_mask import mask_object
+        from json_mock import generate_mock
+        from json_patch import apply_patch, make_patch
+        from json_table import PAGE_SIZE, JsonTablePanel
+        from json_xlsx import to_xlsx_bytes
+
+        sample_obj = {"a": {"b": [1, 2]}, "c": "x"}
+        assert unflatten(flatten(sample_obj)) == sample_obj, "扁平化往返失败"
+        assert flatten({"a": {"b": 1}}, max_depth=1) == {"a": {"b": 1}}, "max_depth 丢了子树"
+        assert flatten({"a": {"b": 1}}, sep="/") == {"a/b": 1}, "自定义分隔符异常"
+        assert from_yaml("a: 1\nb: [x, y]\n") == {"a": 1, "b": ["x", "y"]}, "YAML 转 JSON 异常"
+        assert from_xml("<root><a>1</a><b>x</b></root>") == {"a": 1, "b": "x"}, "XML 转 JSON 异常"
+        old_obj, new_obj = {"a": 1, "b": [1, 2]}, {"a": 2, "b": [1], "c": True}
+        assert apply_patch(old_obj, make_patch(old_obj, new_obj)) == new_obj, "Patch 往返失败"
+        masked = mask_object({"phone": "13812345678", "note": "x"}, mask_keys=False)
+        assert masked["phone"] != "13812345678" and masked["note"] == "x", "脱敏没生效"
+        mock_rows = generate_mock({"type": "object", "required": ["id"],
+                                   "properties": {"id": {"type": "integer"}}}, count=2, seed=1)
+        assert len(mock_rows) == 2 and all(isinstance(r["id"], int) for r in mock_rows), "Mock 生成异常"
+        mock_again = generate_mock({"type": "object", "required": ["id"],
+                                    "properties": {"id": {"type": "integer"}}}, count=2, seed=1)
+        assert mock_rows == mock_again, "Mock 固定 seed 不可复现"
+        assert decode_encoded("aGVsbG8gd29ybGQ=")["text"] == "hello world", "Base64 解码异常"
+        blob, x_rows, x_cols = to_xlsx_bytes([{"a": 1, "b": "x"}])
+        assert blob[:2] == b"PK" and (x_rows, x_cols) == (1, 2), "XLSX 生成异常"
+
+        # 62 编辑器选项：界面语言往返 / 配色 / 编辑器选项 / 快捷键改键
+        win.apply_language("en")
+        assert win.btn_format.text() == "Format", f"英文界面异常：{win.btn_format.text()}"
+        win.apply_language("zh")
+        assert win.btn_format.text() == "美化", f"切回中文异常：{win.btn_format.text()}"
+        win.apply_color_scheme("monokai")
+        assert win._color_scheme == "monokai" and palette()["key"] in ("#f92672", "#0077aa"), "配色未生效"
+        win.apply_color_scheme("default")
+        win.apply_font_size(13)
+        assert win.editor_in.font().pointSize() == 13, "字号设置未生效"
+        win.apply_indent_guides(False)
+        assert win.editor_in.indent_guides is False, "缩进线开关未生效"
+        win.apply_indent_guides(True)
+        win.apply_autocomplete(False)
+        assert win.editor_in.autocomplete is False, "补全开关未生效"
+        win.apply_autocomplete(True)
+        assert win.set_shortcut("format", "Ctrl+R"), "快捷键冲突没检测到"
+        assert win.set_shortcut("format", "Ctrl+Shift+Return") is None, "改键失败"
+        assert win._shortcut_value("format") == "Ctrl+Shift+Return", "改键没生效"
+        win.reset_shortcuts()
+        assert win._shortcut_value("format") == "Ctrl+Return", "恢复默认键位失败"
+
+        # 63 表格分页（跨全量筛选 + 清空后回第 1 页）
+        panel = JsonTablePanel(win)
+        assert panel.show_object([{"id": i, "name": f"n{i}"} for i in range(PAGE_SIZE + 5)]), "表格分页数据加载失败"
+        assert panel._proxy.rowCount() == PAGE_SIZE, "第 1 页行数不对"
+        panel._turn_page(1)
+        assert panel._proxy.rowCount() == 5, "末页行数不对"
+        panel.edit_filter.setText("n19")
+        assert panel._proxy.rowCount() >= 1, "筛选跨页查找异常"
+        panel.edit_filter.setText("")
+        assert panel._proxy.rowCount() == PAGE_SIZE, "清空筛选后没回到第 1 页"
+        panel.deleteLater()
         return 0
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"selftest failed: {exc}\n")
@@ -6043,11 +4530,11 @@ def selftest() -> int:
 
 def _install_excepthook() -> None:
     """未捕获异常写进 %APPDATA%/JsonBeautifier/crash.log，窗口关掉后线索还在。"""
-    log_path = os.path.join(SETTINGS_DIR, "crash.log")
+    log_path = os.path.join(DATA_DIR, "crash.log")
 
     def hook(exc_type, exc_value, exc_tb):
         try:
-            os.makedirs(SETTINGS_DIR, exist_ok=True)
+            os.makedirs(DATA_DIR, exist_ok=True)
             with open(log_path, "a", encoding="utf-8") as f:
                 f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} · v{APP_VERSION} =====\n")
                 traceback.print_exception(exc_type, exc_value, exc_tb, file=f)

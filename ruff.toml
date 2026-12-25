@@ -1,0 +1,15 @@
+# Ruff：静态检查配置（CI 里跑 `ruff check .`）
+target-version = "py310"
+line-length = 120
+
+extend-exclude = ["build", "dist", "_internal", "_legacy_*", ".workbuddy", "__pycache__"]
+
+[lint]
+# E/W 是 pycodestyle 的报错与警告，F 是 pyflakes（未使用导入、未定义名字等）
+select = ["E", "F", "W"]
+# E501 行太长不强制：文案、表头、注释里有些长行拆开反而难读
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+# _design 是一次性图标/快捷方式脚本，不参与运行
+"_design/*" = ["E402", "F401"]

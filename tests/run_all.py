@@ -19,12 +19,15 @@ TESTS = os.path.dirname(os.path.abspath(__file__))
 SUITES = [
     ("lib", "run_lib_tests.py"),
     ("fuzz", "run_fuzz.py"),
+    ("feature", "run_feature_tests.py"),
+    ("release", "run_release_tests.py"),
     ("cli-1", "run_cli_tests.py"),
     ("cli-2", "run_cli_tests2.py"),
     ("gui-1", "run_gui_tests.py"),
     ("gui-2", "run_gui_tests2.py"),
     ("gui-3", "run_gui_tests3.py"),
     ("gui-4", "run_gui_tests4.py"),
+    ("gui-5", "run_gui_tests5.py"),
     ("gui-fix", "gui_fix_tests.py"),
     ("frozen", "run_frozen_tests.py"),
 ]

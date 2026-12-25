@@ -1,0 +1,6 @@
+# 开发与 CI 工具（运行时不需要，打包也不带）
+# 与 requirements.txt 一样钉死版本，保证本机和 CI 的告警一致
+pytest==9.2.0
+ruff==0.14.9
+mypy==1.19.0
+coverage==7.18.0

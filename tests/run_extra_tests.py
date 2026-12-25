@@ -1,5 +1,4 @@
 """补测：对比报告导出 / CSV 导入异常 / CLI 混合输入与 --csv --query。"""
-import json
 import os
 import subprocess
 import sys

@@ -42,8 +42,8 @@ def write(name, data, encoding="utf-8"):
 def parse_out(out):
     """stdout 里取 JSON 正文（只跳过状态行，别把以 [ 开头的 JSON 正文也砍掉）。"""
     lines = out.splitlines()
-    body = [l for l in lines
-            if not l.startswith(("[OK]", "[FAIL]", "[跳过]", "     ->", "     [跳过]"))]
+    body = [ln for ln in lines
+            if not ln.startswith(("[OK]", "[FAIL]", "[跳过]", "     ->", "     [跳过]"))]
     return json.loads("\n".join(body))
 
 
@@ -52,7 +52,6 @@ def a1():
     p = write("a1.json", '{"b":1,"a":{"x":[1,2]}}')
     rc, out, err = run([p])
     obj = parse_out(out)
-    text = out.split("\n", 1)[1] if "\n" in out else out
     return (rc == 0 and obj == {"b": 1, "a": {"x": [1, 2]}} and '\n    "b"' in out,
             f"rc={rc} out={out[:200]}")
 
@@ -106,9 +105,17 @@ def a8():
     return (rc == 0 and "[OK]" in out and '"a"' not in out, out[:200])
 
 
+def src_version():
+    """从 json_beautifier.py 源码读 APP_VERSION，避免硬编码版本号过期。"""
+    import re
+    text = open(os.path.join(ROOT, "json_beautifier.py"), encoding="utf-8").read()
+    m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, re.M)
+    return m.group(1) if m else "?"
+
+
 def a9():
     rc, out, err = run(["--version"])
-    return (rc == 0 and out.strip() == "JsonPro 5.0.4", out.strip() + err.strip())
+    return (rc == 0 and out.strip() == f"JsonPro {src_version()}", out.strip() + err.strip())
 
 
 def a10():
@@ -126,7 +133,7 @@ def b(name, text, expect_repair_kw=None, args=()):
         if rc != 0:
             return False, f"rc={rc} {out[:150]} {err[:150]}"
         try:
-            obj = parse_out(out)
+            parse_out(out)
         except Exception as exc:  # noqa: BLE001
             return False, f"解析输出失败 {exc}: {out[:200]}"
         if expect_repair_kw and expect_repair_kw not in out:

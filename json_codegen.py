@@ -15,7 +15,6 @@ import json
 import keyword
 import pprint
 import re
-from dataclasses import dataclass, field
 
 _IDENT_BAD = re.compile(r"[^0-9A-Za-z_\u4e00-\u9fff]")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -253,11 +252,11 @@ class _JavaWriter:
         head = f"public class {name} {{" if root else f"class {name} {{"
         lines = [head]
         for key, sub in props.items():
-            field = _field_name(key)
+            fname = _field_name(key)
             type_text = self.java_type(sub, name + _pascal(key))
-            if field != key:
+            if fname != key:
                 lines.append(f"    // JSON 键：{key}")
-            lines.append(f"    private {type_text} {field};")
+            lines.append(f"    private {type_text} {fname};")
         lines.append("}")
         self.blocks.append("\n".join(lines))
         return name

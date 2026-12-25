@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# 由 packaging/make_manifests.py 生成，改版本请重跑脚本，不要手改
+PackageIdentifier: JsonPro.JsonPro
+PackageVersion: "5.1"
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: JsonPro\JsonPro.exe
+    PortableCommandAlias: JsonPro
+  - RelativeFilePath: JsonPro\jbcli.exe
+    PortableCommandAlias: jbcli
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/893081640/JsonPro/releases/download/v5.1/JsonPro-v5.1-win64.zip
+    InstallerSha256: FB60D9F58F6550D472E62C074D492C4812AFC5A92A96914C0CC7BEA461211903
+ReleaseDate: "2026-12-14"
+ManifestType: installer
+ManifestVersion: 1.6.0

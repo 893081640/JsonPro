@@ -1,0 +1,95 @@
+name: 持续集成
+
+# push 到 main / 任意 PR 都跑：lint + 全量测试 + 覆盖率门禁
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+  # 无显示器的 runners 上界面测试统一用离屏后端
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  lint:
+    name: 静态检查（ruff + mypy）
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: ruff
+        run: ruff check .
+
+      - name: mypy
+        run: mypy
+
+  test:
+    name: 全量测试与覆盖率
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      # 汇总全部子套件（lib / fuzz / cli / gui-1..5 / gui-fix / feature / frozen）
+      - name: 全量测试
+        shell: pwsh
+        run: |
+          # 让 PowerShell 按 UTF-8 解码 Python 输出，否则中文日志会乱码
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          python tests/run_all.py
+
+      - name: 自检 --selftest
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          python json_beautifier_fluent.py --selftest
+
+      # 覆盖率门禁：只统计新增的纯逻辑模块，低于 80% 直接失败（配置见 .coveragerc）
+      - name: 覆盖率门禁
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          python -m coverage run tests/run_feature_tests.py
+          python -m coverage report --fail-under=80

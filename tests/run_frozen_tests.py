@@ -1,5 +1,4 @@
 """打包版 jbcli.exe 与源码行为对照：编码 / 管道 / 退出码 / 子功能。"""
-import json
 import os
 import subprocess
 import sys
@@ -49,8 +48,10 @@ def same_output(args, stdin=None, normalize=False):
 
 
 def f_version():
-    (rc, out, err), _ = both(["--version"])
-    return (rc == 0 and out.strip() == b"JsonPro 5.0.4", out.decode("utf-8", "replace"))
+    (rc1, out1, err1), (rc2, out2, err2) = both(["--version"])
+    ok = (rc1 == rc2 == 0 and out1.strip() == out2.strip()
+          and out1.strip().startswith(b"JsonPro "))
+    return (ok, f"EXE={out1.strip()!r} SRC={out2.strip()!r}")
 
 
 def f_basic():

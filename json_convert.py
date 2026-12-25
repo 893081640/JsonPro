@@ -2,16 +2,19 @@
 """
 格式互转
 ================================================
-JSON → YAML / XML，CSV → JSON。
+JSON → YAML / XML，YAML → JSON，XML → JSON，CSV → JSON。
 
 设计取舍：
 · YAML 用 safe_dump，只输出基础类型，不引入 Python 专属标签；
 · XML 不猜属性，一律「键即元素、数组项用 <item>」，保证可预测；
 · CSV 默认把纯数字转成数值，但保留前导零的编号（如 007）当字符串，避免单号被吃掉。
+· 反向转换（YAML/XML → JSON）尽量与正向对称：`<item>` 还成数组、nil="true" 还成 null；
+  XML 里带 DOCTYPE / ENTITY 的一律拒绝，避免实体展开攻击。
 """
 from __future__ import annotations
 
 import csv
+import datetime
 import importlib.util
 import io
 import re
@@ -120,6 +123,93 @@ def to_xml(obj: object, root: str = "root") -> str:
     except RecursionError:
         raise ValueError("嵌套层级过深，XML 转换会栈溢出；请先精简数据") from None
     return "\n".join(lines)
+
+
+def _yaml_plain(value: object) -> object:
+    """safe_load 会产出 date / datetime / set 等 JSON 里没有的类型，统一收拾掉。"""
+    if isinstance(value, dict):
+        return {str(k) if not isinstance(k, str) else k: _yaml_plain(v)
+                for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_yaml_plain(v) for v in value]
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+        return str(value)
+    return value
+
+
+def from_yaml(text: str) -> object:
+    """YAML 文本转 JSON 对象；多文档（--- 分隔）时返回数组。"""
+    if not HAS_YAML:
+        raise RuntimeError("未安装 PyYAML，无法解析 YAML（pip install PyYAML）")
+    import yaml
+    try:
+        docs = list(yaml.safe_load_all(text))
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        where = f"（第 {mark.line + 1} 行）" if mark is not None else ""
+        raise ValueError(f"YAML 解析失败{where}：{str(exc).splitlines()[0][:160]}") from None
+    docs = [d for d in docs if d is not None]
+    if not docs:
+        raise ValueError("YAML 内容为空")
+    plain = [_yaml_plain(d) for d in docs]
+    return plain[0] if len(plain) == 1 else plain
+
+
+def _xml_local(tag: str) -> str:
+    """去掉命名空间前缀：`{ns}name` → `name`。"""
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _xml_value(elem) -> object:
+    if str(elem.attrib.get("nil", "")).lower() in ("true", "1"):
+        return None
+    attrs = {f"@{_xml_local(k)}": v for k, v in elem.attrib.items()}
+    children = list(elem)
+    if children:
+        if all(_xml_local(child.tag) == "item" for child in children):
+            return [_xml_value(child) for child in children]
+        result: dict = dict(attrs)
+        counts: dict[str, int] = {}
+        for child in children:
+            name = _xml_local(child.tag)
+            value = _xml_value(child)
+            if name in counts:
+                counts[name] += 1
+                if counts[name] == 2:           # 第二次出现：把第一次的值也包进列表
+                    result[name] = [result[name]]
+                result[name].append(value)
+            else:
+                counts[name] = 1
+                result[name] = value
+        text = (elem.text or "").strip()
+        if text:
+            result["#text"] = _infer(text)
+        return result
+    text = (elem.text or "").strip()
+    if attrs:
+        if text:
+            attrs["#text"] = _infer(text)
+        return attrs
+    return _infer(text)
+
+
+def from_xml(text: str) -> object:
+    """XML 文本转 JSON 对象：元素名即键，`<item>` 重复出现还原为数组。"""
+    stripped = (text or "").lstrip("\ufeff \t\r\n")
+    if not stripped:
+        raise ValueError("XML 内容为空")
+    if "<!DOCTYPE" in stripped.upper() or "<!ENTITY" in stripped.upper():
+        raise ValueError("出于安全考虑，不支持带 DOCTYPE / ENTITY 声明的 XML")
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(stripped)
+    except ET.ParseError as exc:
+        raise ValueError(f"XML 解析失败：{str(exc)[:160]}") from None
+    return _xml_value(root)
 
 
 def _infer(value: str) -> object:

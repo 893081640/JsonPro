@@ -11,17 +11,19 @@ JsonPro · 表格视图
 from __future__ import annotations
 
 import json
+import math
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QTableView, QVBoxLayout, QWidget
 
-from qfluentwidgets import (CaptionLabel, DropDownPushButton, FluentIcon, RoundMenu,
-                            SearchLineEdit)
+from qfluentwidgets import (CaptionLabel, DropDownPushButton, FluentIcon, PushButton,
+                            RoundMenu, SearchLineEdit)
 
 from json_beautifier import collect_fields
 
 MAX_COLUMNS = 80
+PAGE_SIZE = 500                     # 超过这么多行就分页：一次往 QTableView 塞几万行会卡住
 _NUM = None
 
 
@@ -184,19 +186,27 @@ class RecordModel(QAbstractTableModel):
 
 
 class RecordFilter(QSortFilterProxyModel):
-    """跨所有列的子串筛选，数字/字符串都按显示文本比。"""
+    """跨所有列的子串筛选；没输入筛选词时按页只放行 [offset, offset+limit) 的行。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._needle = ""
+        self._offset = 0
+        self._limit: int | None = None
 
     def set_needle(self, text: str) -> None:
         self._needle = (text or "").strip().casefold()
         self.invalidateFilter()
 
+    def set_page(self, offset: int, limit: int | None) -> None:
+        self._offset = offset
+        self._limit = limit
+        self.invalidateFilter()
+
     def filterAcceptsRow(self, row, parent) -> bool:  # noqa: N802
         if not self._needle:
-            return True
+            # 筛选时跨全部分页找；平时只露出当前页
+            return self._limit is None or self._offset <= row < self._offset + self._limit
         model = self.sourceModel()
         for column in range(model.columnCount()):
             value = model.data(model.index(row, column), Qt.DisplayRole)
@@ -217,6 +227,7 @@ class JsonTablePanel(QWidget):
         self._columns: list[str] = []
         self._records: list[dict] = []
         self._editable = True
+        self._path_column = False
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -253,13 +264,35 @@ class JsonTablePanel(QWidget):
         self.hint = CaptionLabel("", self)
         self.hint.setTextColor(QColor(110, 110, 110), QColor(180, 180, 182))
 
+        # 分页条：超过 PAGE_SIZE 行才出现；筛选时跨全部分页找，不受分页限制
+        self.page_bar = QWidget(self)
+        page_lay = QHBoxLayout(self.page_bar)
+        page_lay.setContentsMargins(0, 0, 0, 0)
+        page_lay.setSpacing(6)
+        self.btn_prev_page = PushButton("上一页", self.page_bar)
+        self.btn_prev_page.setFixedHeight(28)
+        self.btn_next_page = PushButton("下一页", self.page_bar)
+        self.btn_next_page.setFixedHeight(28)
+        self.btn_prev_page.clicked.connect(lambda: self._turn_page(-1))
+        self.btn_next_page.clicked.connect(lambda: self._turn_page(1))
+        self.lbl_page = CaptionLabel("", self.page_bar)
+        self.lbl_page.setTextColor(QColor(110, 110, 110), QColor(180, 180, 182))
+        page_lay.addWidget(self.btn_prev_page)
+        page_lay.addWidget(self.btn_next_page)
+        page_lay.addWidget(self.lbl_page)
+        page_lay.addStretch(1)
+        self.page_bar.hide()
+
         lay.addLayout(bar)
         lay.addWidget(self.table, 1)
+        lay.addWidget(self.page_bar)
         lay.addWidget(self.hint)
 
         self._model: RecordModel | None = None
         self._proxy: RecordFilter | None = None
         self._color_fg = None
+        self._page = 0
+        self._page_size = PAGE_SIZE
 
     # ---------------- 数据
     def show_object(self, obj) -> bool:
@@ -287,8 +320,10 @@ class JsonTablePanel(QWidget):
         self._columns = []
         self._model = None
         self._proxy = None
+        self._page = 0
         self.table.setModel(None)
         self.btn_columns.menu().clear()
+        self.page_bar.hide()
         self.hint.setText(text)
         self.edit_filter.setEnabled(bool(text) and "不是" not in text)
 
@@ -297,6 +332,8 @@ class JsonTablePanel(QWidget):
         self._records = records
         self._columns = columns
         self._editable = editable
+        self._path_column = path_column
+        self._page = 0
         self._model = RecordModel(records, columns, editable=editable, parent=self)
         self._proxy = RecordFilter(self)
         self._proxy.setSourceModel(self._model)
@@ -309,17 +346,81 @@ class JsonTablePanel(QWidget):
         for index in range(1, len(columns)):
             self.table.setColumnWidth(index, 150)
         self.edit_filter.setEnabled(True)
+        self.edit_filter.blockSignals(True)
         self.edit_filter.clear()
+        self.edit_filter.blockSignals(False)
         self.btn_columns.setVisible(bool(columns))
         self._rebuild_column_menu()
-        self.hint.setText(
-            f"{len(records):,} 行 × {len(columns)} 列 · 双击单元格编辑"
-            + (" · 双击路径定位" if path_column else " · 右键列头可隐藏")
-            if records else "没有记录")
+        self._apply_page()
+
+    def _apply_page(self) -> None:
+        if self._proxy is None:
+            return
+        total = len(self._records)
+        pages = max(1, math.ceil(total / self._page_size)) if total else 1
+        self._page = max(0, min(self._page, pages - 1))
+        if total > self._page_size:
+            self._proxy.set_page(self._page * self._page_size, self._page_size)
+        else:
+            self._proxy.set_page(0, None)
+        self._refresh_page_bar()
+        self._update_hint()
+
+    def _refresh_page_bar(self) -> None:
+        if self._proxy is None:
+            self.page_bar.hide()
+            return
+        total = len(self._records)
+        filtering = bool(self._proxy._needle)
+        if total <= self._page_size and not filtering:
+            self.page_bar.hide()
+            return
+        self.page_bar.show()
+        if filtering:
+            self.lbl_page.setText(f"筛选命中 {self._proxy.rowCount():,} 行（跨全部分页）")
+            self.btn_prev_page.setEnabled(False)
+            self.btn_next_page.setEnabled(False)
+            return
+        pages = max(1, math.ceil(total / self._page_size))
+        self.lbl_page.setText(
+            f"第 {self._page + 1} / {pages} 页 · 每页 {self._page_size} 行 · 共 {total:,} 行")
+        self.btn_prev_page.setEnabled(self._page > 0)
+        self.btn_next_page.setEnabled(self._page < pages - 1)
+
+    def _turn_page(self, step: int) -> None:
+        if self._proxy is None:
+            return
+        pages = max(1, math.ceil(len(self._records) / self._page_size))
+        self._page = max(0, min(self._page + step, pages - 1))
+        self._apply_page()
+
+    def _update_hint(self) -> None:
+        if self._proxy is None:
+            return
+        total = len(self._records)
+        if self._proxy._needle:
+            self.hint.setText(
+                f"筛选命中 {self._proxy.rowCount():,} / {total:,} 行 × {len(self._columns)} 列")
+            return
+        if total == 0:
+            self.hint.setText("没有记录")
+            return
+        suffix = " · 双击路径定位" if getattr(self, "_path_column", False) else " · 右键列头可隐藏"
+        if total > self._page_size:
+            pages = math.ceil(total / self._page_size)
+            self.hint.setText(
+                f"{total:,} 行 × {len(self._columns)} 列 · 第 {self._page + 1}/{pages} 页"
+                + "（排序 / 编辑只作用于当前页）")
+        else:
+            self.hint.setText(
+                f"{total:,} 行 × {len(self._columns)} 列 · 双击单元格编辑" + suffix)
 
     def _on_filter(self, text: str) -> None:
         if self._proxy is not None:
+            # 换了筛选词就回到第 1 页：否则筛完再清空会停在原来的末页，看着像只剩几条
+            self._page = 0
             self._proxy.set_needle(text)
+            self._apply_page()
 
     def _on_double_click(self, index) -> None:
         if index.isValid() and index.column() == 0 and not self._editable:

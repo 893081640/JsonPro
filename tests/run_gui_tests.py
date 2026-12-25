@@ -2,7 +2,6 @@
 import csv
 import json
 import os
-import shutil
 import sys
 import tempfile
 import time
@@ -504,7 +503,6 @@ def g_push_undo():
 def g_large():
     data = [{"id": i, "name": f"名字{i}", "ok": i % 2 == 0} for i in range(100000)]
     reset(json.dumps(data, ensure_ascii=False))
-    t0 = time.time()
     win.format_json()
     cost = wait(120)
     out = len(win.editor_out.toPlainText())
