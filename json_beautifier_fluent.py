@@ -92,7 +92,7 @@ def _has_jsonschema() -> bool:
     return importlib.util.find_spec("jsonschema") is not None
 
 APP_NAME = "JsonPro"
-APP_VERSION = "5.1"
+APP_VERSION = "5.2"
 APP_TITLE = f"{APP_NAME} v{APP_VERSION}"
 # 便携模式下会话等数据也放在程序旁，只有在没有 portable.flag 时才用 AppData
 DATA_DIR = data_dir(SETTINGS_DIR)
